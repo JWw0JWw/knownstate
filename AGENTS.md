@@ -50,6 +50,7 @@ The toolkit has completed its core feature roadmap (Phases 1–9), including all
 Knownstate/
 ├── knownstate                        # Main CLI entrypoint and command router
 ├── README.md                         # Installation, quickstart, modules, safety model & configuration
+├── GETTING_STARTED.md                # Plain-English beginner guide (setup, first commands, safety & support)
 ├── LICENSE                           # MIT license
 ├── .github/
 │   ├── ISSUE_TEMPLATE/

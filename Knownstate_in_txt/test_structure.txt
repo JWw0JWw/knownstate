@@ -1103,6 +1103,20 @@ check_file "$ROOT/scripts/knownstate-completion.bash"
 check_syntax "$ROOT/scripts/knownstate-completion.bash"
 check_file "$ROOT/README.md"
 check_file "$ROOT/LICENSE"
+check_file "$ROOT/GETTING_STARTED.md"
+
+beginner_help=$(bash "$ROOT/knownstate" help 2>/dev/null || true)
+if [[ -f "$ROOT/GETTING_STARTED.md" ]] \
+    && grep -qF '[GETTING_STARTED.md](GETTING_STARTED.md)' "$ROOT/README.md" \
+    && grep -qF 'New to Linux, Ubuntu/Debian, or GitHub?' "$ROOT/README.md" \
+    && grep -qF 'https://github.com/JWw0JWw/knownstate/discussions' "$ROOT/README.md" \
+    && grep -qF 'New to Knownstate? Read GETTING_STARTED.md for a plain-English walkthrough.' <<< "$beginner_help" \
+    && grep -qF 'Open a Discussion or Issue at:' <<< "$beginner_help" \
+    && grep -qF 'https://github.com/JWw0JWw/knownstate' <<< "$beginner_help"; then
+    pass "Beginner guide exists, README links to it, and CLI help prints the support footer"
+else
+    fail "Beginner guide, README link, or CLI help footer is missing"
+fi
 
 install_help_status=0
 bash "$ROOT/scripts/install.sh" --help >/dev/null 2>&1 || install_help_status=$?
