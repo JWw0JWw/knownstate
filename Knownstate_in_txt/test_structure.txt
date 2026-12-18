@@ -572,6 +572,7 @@ if [[ -f "$ROOT/.github/workflows/ci.yml" ]] \
     && grep -qE '^  push:$' "$ROOT/.github/workflows/ci.yml" \
     && grep -qE '^  pull_request:$' "$ROOT/.github/workflows/ci.yml" \
     && grep -qF 'runs-on: ubuntu-latest' "$ROOT/.github/workflows/ci.yml" \
+    && grep -qF 'uses: actions/checkout@v5' "$ROOT/.github/workflows/ci.yml" \
     && grep -qF 'validate-catalog config/diagnostic_catalog.json' \
         "$ROOT/.github/workflows/ci.yml" \
     && grep -qF 'bash scripts/sync_txt_mirror.sh --check' \

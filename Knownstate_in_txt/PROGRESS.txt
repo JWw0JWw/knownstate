@@ -252,11 +252,17 @@
     * **Files added/modified:** `GETTING_STARTED.md` (new, staged), `README.md`, `knownstate`, `AGENTS.md`, `tests/test_structure.sh`, `PROGRESS.md`, `docs/Knownstate_Tree.txt`, and regenerated mirrors (`Knownstate_in_txt/GETTING_STARTED.txt`, `README.txt`, `knownstate.txt`, `AGENTS.txt`, `test_structure.txt`, `PROGRESS.txt`).
     * **Verified:** catalog 104; `selftest` 253/253; `test_structure.sh` 246/246; `sync_txt_mirror.sh` and `--check` exit 0 (38 mirrors); `git diff --check` and `git diff --cached --check` clean; a relocated non-Git working-tree extract passed `selftest` 253/253 and `test_structure.sh` 246/246. Work is on branch `polish/beginner-onboarding-docs`; no commit, push, or merge was made.
 
+41. [x] **CI Checkout Action v5 (CHECKPOINT 2026-12-18):** Updated the CI checkout step to `actions/checkout@v5` so GitHub Actions no longer emits the Node.js 20 deprecation annotation for that step.
+    * **Workflow:** the single `uses: actions/checkout@v4` line in `.github/workflows/ci.yml` is now `uses: actions/checkout@v5`; no other workflow step changed.
+    * **Structural guard:** the existing CI workflow check in `tests/test_structure.sh` now also requires `uses: actions/checkout@v5` (check count unchanged).
+    * **Files modified:** `.github/workflows/ci.yml`, `tests/test_structure.sh`, `PROGRESS.md`, and the regenerated mirrors (`Knownstate_in_txt/test_structure.txt`, `PROGRESS.txt`).
+    * **Verified:** catalog 104; `selftest` 253/253; `test_structure.sh` 246/246; `sync_txt_mirror.sh` and `--check` exit 0 (38 mirrors); `git diff --check` and `git diff --cached --check` clean; a relocated non-Git working-tree extract passed `selftest` 253/253 and `test_structure.sh` 246/246 with the mirror skip note. Work is on branch `polish/ci-checkout-node24`; no commit, push, or merge was made.
+
 ### Exact Next Step
 
-`Knownstate v0.8.0` is the current public release at `JWw0JWw/knownstate`, and `main` is protected, so every later change is a public change. Items 34–39 are merged: the branch-first workflow and five release gates, README badges and issue templates, the timer-notify preference in `config/local.conf`, `knownstate doctor`, `--json` output across every report writer, and the `v0.8.0` version bump.
+`Knownstate v0.8.0` is the current public release at `JWw0JWw/knownstate`, and `main` is protected, so every later change is a public change. Items 34–40 are merged: the branch-first workflow and five release gates, README badges and issue templates, the timer-notify preference in `config/local.conf`, `knownstate doctor`, `--json` output across every report writer, the `v0.8.0` version bump, and the beginner onboarding documentation.
 
-The beginner onboarding documentation is staged for review on branch `polish/beginner-onboarding-docs` (`GETTING_STARTED.md`, the README callout and support section, the CLI help footer, the AGENTS tree entry, and the structural guard). The next step is to review the diff, open a pull request into `main`, confirm CI is green, and merge. Tag and release commands stay with the user.
+The CI checkout action update (`actions/checkout@v5`) is ready for review on branch `polish/ci-checkout-node24`. The next step is to review the diff, open a pull request into `main`, confirm CI is green and no longer shows the Node.js 20 deprecation annotation for the checkout step, and merge. Tag and release commands stay with the user.
 
 All audits remain read-only by default, timers never use root, and enabling a real timer or sending a real notification is an explicit user action (`knownstate timer enable <report>` / `--notify`); no live timer, popup, or report deletion occurred during the test suite.
 
