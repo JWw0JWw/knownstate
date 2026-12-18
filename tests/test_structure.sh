@@ -110,6 +110,9 @@ check_file "$ROOT/modules/storage/duplicate_scan.py"
 check_file "$ROOT/modules/diagnostics/diagnostics.sh"
 check_file "$ROOT/modules/doctor/doctor.sh"
 check_syntax "$ROOT/modules/doctor/doctor.sh"
+check_file "$ROOT/modules/tour/tour.sh"
+check_executable "$ROOT/modules/tour/tour.sh"
+check_syntax "$ROOT/modules/tour/tour.sh"
 check_file "$ROOT/modules/packages/package_audit.sh"
 check_file "$ROOT/modules/security/security_audit.sh"
 check_file "$ROOT/modules/hardware/hardware_audit.sh"
@@ -692,6 +695,7 @@ fi
 for script in "$ROOT/modules/investigate/investigate.sh" \
               "$ROOT/modules/overview/overview.sh" \
               "$ROOT/modules/doctor/doctor.sh" \
+              "$ROOT/modules/tour/tour.sh" \
               "$ROOT/modules/hardware/hardware_audit.sh" \
               "$ROOT/modules/backup/backup.sh" \
               "$ROOT/modules/maintenance/maintenance_actions.sh" \
@@ -853,6 +857,31 @@ if (( doctor_help_status == 0 )) && (( doctor_bad_status == 2 )) \
     pass "Doctor is registered, completed, documented, and follows the exit-code contract"
 else
     fail "Doctor routing, completion, documentation, or exit codes are missing"
+fi
+
+tour_help_status=0
+bash "$ROOT/knownstate" tour --help >/dev/null 2>&1 || tour_help_status=$?
+tour_bad_status=0
+bash "$ROOT/knownstate" tour --bogus >/dev/null 2>&1 || tour_bad_status=$?
+tour_step_status=0
+bash "$ROOT/knownstate" tour --step 4 --non-interactive >/dev/null 2>&1 \
+    || tour_step_status=$?
+if (( tour_help_status == 0 )) && (( tour_bad_status == 2 )) \
+    && (( tour_step_status == 2 )) \
+    && grep -q 'modules/tour/tour.sh' "$ROOT/knownstate" \
+    && grep -q 'tour' "$ROOT/scripts/knownstate-completion.bash" \
+    && grep -q 'tour/tour.sh' "$ROOT/AGENTS.md" \
+    && grep -q 'knownstate tour' "$ROOT/README.md" \
+    && grep -q 'knownstate tour' "$ROOT/GETTING_STARTED.md" \
+    && grep -q -- '--non-interactive' "$ROOT/modules/tour/tour.sh" \
+    && grep -q -- '--step' "$ROOT/modules/tour/tour.sh" \
+    && grep -q 'KNOWNSTATE_REPORTS_DIR' "$ROOT/modules/tour/tour.sh" \
+    && grep -q 'mktemp -d' "$ROOT/modules/tour/tour.sh" \
+    && grep -q 'trap cleanup_tour EXIT' "$ROOT/modules/tour/tour.sh" \
+    && ! grep -qE '^[[:space:]]*sudo([[:space:]]|$)' "$ROOT/modules/tour/tour.sh"; then
+    pass "Tour is registered, completed, documented, sandboxed, and follows the exit-code contract"
+else
+    fail "Tour routing, completion, documentation, safety, or exit codes are missing"
 fi
 
 check_file "$ROOT/lib/report_retention.py"

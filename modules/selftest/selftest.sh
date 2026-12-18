@@ -2760,6 +2760,85 @@ PY
 }
 
 # ------------------------------------------------------------
+# 25. Interactive read-only onboarding tour
+# ------------------------------------------------------------
+
+test_tour_command() {
+    section "25. Interactive Read-Only Tour"
+
+    local cli="$KNOWNSTATE_ROOT/knownstate"
+    local sandbox live_reports before_reports after_reports left_over
+    local output status bogus_status invalid_step_status missing_step_status
+
+    sandbox=$(mktemp -d "/tmp/knownstate_tour_selftest.XXXXXX")
+    live_reports="$KNOWNSTATE_ROOT/reports"
+    before_reports=$(find "$live_reports" -type f 2>/dev/null | wc -l)
+
+    status=0
+    output=$(TMPDIR="$sandbox" bash "$cli" tour --non-interactive 2>&1) || status=$?
+    after_reports=$(find "$live_reports" -type f 2>/dev/null | wc -l)
+    left_over=$(find "$sandbox" -maxdepth 1 -name 'knownstate-tour.*' | wc -l)
+
+    if (( status == 0 )) \
+        && [[ "$output" == *"Step 1"* ]] \
+        && [[ "$output" == *"Read-Only Safety"* ]] \
+        && [[ "$output" == *"Step 2"* ]] \
+        && [[ "$output" == *"Live Read-Only Demo"* ]] \
+        && [[ "$output" == *"Step 3"* ]] \
+        && [[ "$output" == *"Core Commands Chain Together"* ]] \
+        && (( before_reports == after_reports )) \
+        && (( left_over == 0 )); then
+        record_pass "tour --non-interactive prints all three steps and leaves live reports untouched"
+    else
+        record_fail "tour --non-interactive failed or left report/temp artifacts (exit $status)"
+    fi
+
+    if [[ "$output" == *"[PASS]"* ]] && [[ "$output" == *"[INFO]"* ]] \
+        && [[ "$output" == *"[NOTICE]"* ]] && [[ "$output" == *"[WARN]"* ]] \
+        && [[ "$output" == *"[CRITICAL]"* ]] && [[ "$output" == *"→"* ]]; then
+        record_pass "tour explains the PASS/INFO/NOTICE/WARN/CRITICAL labels and next-step arrow"
+    else
+        record_fail "tour legend is incomplete"
+    fi
+
+    status=0
+    output=$(TMPDIR="$sandbox" bash "$cli" tour --step 2 --non-interactive 2>&1) || status=$?
+    left_over=$(find "$sandbox" -maxdepth 1 -name 'knownstate-tour.*' | wc -l)
+    if (( status == 0 )) && [[ "$output" == *"Step 2"* ]] \
+        && [[ "$output" == *"Live Read-Only Demo"* ]] \
+        && [[ "$output" != *"Step 1 —"* ]] \
+        && [[ "$output" != *"Step 3 —"* ]] \
+        && (( left_over == 0 )); then
+        record_pass "tour --step 2 --non-interactive runs only step 2 and cleans its temp folder"
+    else
+        record_fail "tour --step 2 did not run only step 2 or left a temp folder (exit $status)"
+    fi
+
+    status=0
+    output=$(bash "$cli" tour --help 2>&1) || status=$?
+    if (( status == 0 )) && [[ "$output" == *"KNOWNSTATE TOUR"* ]]; then
+        record_pass "tour --help prints usage and exits 0"
+    else
+        record_fail "tour --help did not exit 0 with usage"
+    fi
+
+    bogus_status=0
+    bash "$cli" tour --bogus >/dev/null 2>&1 || bogus_status=$?
+    invalid_step_status=0
+    bash "$cli" tour --step 4 --non-interactive >/dev/null 2>&1 || invalid_step_status=$?
+    missing_step_status=0
+    bash "$cli" tour --step >/dev/null 2>&1 || missing_step_status=$?
+    if (( bogus_status == 2 )) && (( invalid_step_status == 2 )) \
+        && (( missing_step_status == 2 )); then
+        record_pass "tour rejects unknown flags and invalid step numbers with exit 2"
+    else
+        record_fail "tour invalid usage did not exit 2"
+    fi
+
+    rm -rf -- "$sandbox"
+}
+
+# ------------------------------------------------------------
 # Main execution
 # ------------------------------------------------------------
 
@@ -2788,6 +2867,7 @@ test_report_notifications
 test_public_release_portability
 test_doctor_command
 test_json_output
+test_tour_command
 
 section "Self-Test Summary"
 info "Checks Passed : $PASS_COUNT"

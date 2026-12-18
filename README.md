@@ -125,6 +125,7 @@ compatibility alias that points at `knownstate`. The alias remains until v1.0.
 ## Quickstart
 
 ```bash
+knownstate tour                 # guided read-only onboarding walkthrough
 knownstate doctor               # first-run setup & readiness check
 knownstate overview              # all read-only audits, compact digest
 knownstate health --json         # one machine-readable JSON document on stdout
@@ -144,6 +145,13 @@ knownstate maintenance audit
 knownstate investigate services
 knownstate duplicates
 ```
+
+Newer users can start with `knownstate tour`, a strictly read-only,
+interactive three-step walkthrough: the safety guarantee, a live `doctor` and
+`health` demo using a temporary report folder, and how the core commands chain
+together. Use `--non-interactive` for CI or scripts, `--step <1|2|3>` to jump
+to one step, or `knownstate tour help`. It creates no live reports and never
+prompts for `sudo`.
 
 Every report-writing command saves its complete report under `reports/` and
 prints a compact digest. Add `--full` for the complete report or `--quiet` for
@@ -304,7 +312,8 @@ Tier 2 (cross-directory), and Tier 3 (hidden/system path). `--clean` is an
 interactive Level 2 action that previews each group and keeps one verified copy.
 
 `doctor` is not a report module: it is a read-only setup check that saves no
-report and exits `0`/`1`/`2`.
+report and exits `0`/`1`/`2`. `tour` is also not a report module: it is the
+interactive, read-only onboarding walkthrough.
 
 ## Exit codes and severity
 

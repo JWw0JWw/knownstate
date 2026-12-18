@@ -66,6 +66,7 @@ Available commands:
     packages      Read-only package inventory and database audit (--json|--full|--quiet)
     diagnostics   Read-only system hardware and environment inventory
     doctor        Read-only environment and readiness check for this host
+    tour          Interactive read-only onboarding walkthrough (--non-interactive, --step <1|2|3>)
     timer         Manage scheduled systemd user report timers and notifications
     maintenance   Run maintenance audit (--json|--full|--quiet) or action (clean-cache, autoremove, etc.)
     log           Display maintenance log
@@ -80,6 +81,7 @@ Examples:
     knownstate help
     knownstate version
     knownstate doctor
+    knownstate tour
     knownstate test
     knownstate health
     knownstate boot
@@ -261,6 +263,10 @@ case "${1:-help}" in
 
     doctor)
         bash "$KNOWNSTATE_ROOT/modules/doctor/doctor.sh" "${@:2}"
+        ;;
+
+    tour)
+        bash "$KNOWNSTATE_ROOT/modules/tour/tour.sh" "${@:2}"
         ;;
 
     timer)

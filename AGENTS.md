@@ -79,6 +79,7 @@ Knownstate/
 │   ├── packages/package_audit.sh     # dpkg/APT consistency, held packages, DEB/Snap/Flatpak counts
 │   ├── diagnostics/diagnostics.sh    # Hardware & OS environment inventory
 │   ├── doctor/doctor.sh              # Read-only runtime, shell, config, timer & utility readiness check
+│   ├── tour/tour.sh                  # Interactive read-only onboarding walkthrough (3 steps, temporary reports)
 │   ├── maintenance/
 │   │   ├── maintenance_audit.sh      # Reclaimable space & pending update audit (compact/full/quiet)
 │   │   └── maintenance_actions.sh    # Catalog-driven Detect -> Resolve -> Verify cleanup/upgrade actions
