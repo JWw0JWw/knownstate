@@ -96,6 +96,18 @@ knownstate --version
 
 Each command answers a question, and the next command goes one level deeper.
 
+Want a guided start? Run the short, read-only tour:
+
+```bash
+knownstate tour
+```
+
+It explains the safety rules, runs a live `doctor` and `health` demo using a
+temporary report folder (your `reports/` history is not touched), and shows how
+the commands below chain together. Add `--non-interactive` to run without
+pauses, use `--step 1`, `--step 2`, or `--step 3` to jump to one part, or run
+`knownstate tour --help` for usage.
+
 ### 1. `knownstate doctor` — Check your setup
 
 ```bash

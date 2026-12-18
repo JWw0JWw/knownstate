@@ -47,7 +47,8 @@ Knownstate
 │   ├── storage_audit.txt
 │   ├── sync_txt_mirror.txt
 │   ├── test_structure.txt
-│   └── timer_engine.txt
+│   ├── timer_engine.txt
+│   └── tour.txt
 ├── LICENSE
 ├── PROGRESS.md
 ├── README.md
@@ -100,8 +101,10 @@ Knownstate
 │   ├── storage/
 │   │   ├── duplicate_scan.py
 │   │   └── storage_audit.sh
-│   └── timers/
-│       └── report_timers.sh
+│   ├── timers/
+│   │   └── report_timers.sh
+│   └── tour/
+│       └── tour.sh
 ├── reports/
 ├── scripts/
 │   ├── install.sh
@@ -111,4 +114,4 @@ Knownstate
 └── tests/
     └── test_structure.sh
 
-29 directories, 82 files
+30 directories, 84 files
