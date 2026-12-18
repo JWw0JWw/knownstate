@@ -251,6 +251,7 @@ Category     : maintenance
 Severity     : NOTICE
 Title        : APT package cache exceeds warning threshold
 Significance : Cached .deb installer files can be safely cleared to reclaim disk space.
+In Plain English : Downloaded package installer files are taking up space in the package cache. They are safe to clear when convenient, so no urgent action is needed.
 
 Recommended Diagnostic Commands:
   1. du -sh /var/cache/apt/archives
@@ -262,10 +263,12 @@ Guided Remediation (Level 2, requires confirmation):
   Verify   : du -sm /var/cache/apt/archives
 ```
 
-Every investigation is read-only. The remediation block names its safety level,
-the exact action command, the dry-run preview, and the check that verifies the
-result afterwards. Level 2–3 actions always ask before running; Level 4 findings
-print guidance only.
+Every investigation is read-only. The `In Plain English` line translates the
+technical finding into everyday terms before the diagnostic commands and
+remediation steps. The remediation block names its safety level, the exact
+action command, the dry-run preview, and the check that verifies the result
+afterwards. Level 2–3 actions always ask before running; Level 4 findings print
+guidance only.
 
 ### `knownstate timer status` (Automated `systemd` User Schedules)
 

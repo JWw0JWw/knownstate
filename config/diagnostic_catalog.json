@@ -18,6 +18,7 @@
       "default_severity": "WARN",
       "title": "Root filesystem usage exceeds warning threshold",
       "significance": "High disk utilization can prevent package updates, block log writes, and degrade system stability.",
+      "plain_english": "The main drive is getting full. Free up some space soon so updates, logs, and apps still have room to work.",
       "diagnostics": [
         "df -hT -x tmpfs -x devtmpfs -x squashfs",
         "sudo du -xhd 1 /var | sort -h | tail -n 15",
@@ -29,6 +30,7 @@
       "default_severity": "CRITICAL",
       "title": "Root filesystem usage is critically full",
       "significance": "Critically low disk space can cause service crashes, failed boots, and data corruption.",
+      "plain_english": "The main drive is almost out of free space. Act now: move or remove large files so the system can keep running and updating safely.",
       "diagnostics": [
         "df -hT -x tmpfs -x devtmpfs -x squashfs",
         "sudo du -xhd 1 / | sort -h | tail -n 15",
@@ -48,6 +50,7 @@
       "default_severity": "CRITICAL",
       "title": "Unable to determine root filesystem usage",
       "significance": "Storage capacity could not be read, indicating a possible mount or filesystem issue.",
+      "plain_english": "Knownstate could not read how full the main drive is. That usually points to a mount or filesystem problem, so check it soon.",
       "diagnostics": [
         "df -P /",
         "findmnt /"
@@ -65,6 +68,7 @@
       "default_severity": "WARN",
       "title": "Root filesystem inode usage is elevated",
       "significance": "Running out of inodes prevents new file creation even when free gigabytes remain.",
+      "plain_english": "The main drive is running low on file slots, which track each file and folder. New files can fail to save even when free space remains, so clean up many small files soon.",
       "diagnostics": [
         "df -Pi /",
         "sudo find / -xdev -printf '%h\\n' 2>/dev/null | sort | uniq -c | sort -nr | head -n 15"
@@ -75,6 +79,7 @@
       "default_severity": "CRITICAL",
       "title": "Root filesystem inode table is nearly exhausted",
       "significance": "Services and package managers will fail to create temporary or lock files.",
+      "plain_english": "The main drive has almost no file slots left. New files, updates, and services may fail soon, so free up many small files now.",
       "diagnostics": [
         "df -Pi /",
         "sudo find /var /tmp -xdev -printf '%h\\n' 2>/dev/null | sort | uniq -c | sort -nr | head -n 15"
@@ -92,6 +97,7 @@
       "default_severity": "WARN",
       "title": "Physical memory utilization is elevated",
       "significance": "Sustained high memory use increases swap activity and risks out-of-memory kills.",
+      "plain_english": "The computer is using a lot of its working memory (RAM). If it feels slow, find and close memory-hungry programs before it starts using the disk as extra memory.",
       "diagnostics": [
         "free -h",
         "ps -eo pid,ppid,user,%mem,%cpu,comm --sort=-%mem | head -n 15"
@@ -102,6 +108,7 @@
       "default_severity": "CRITICAL",
       "title": "Physical memory is critically exhausted",
       "significance": "The kernel OOM killer may terminate running applications or background services.",
+      "plain_english": "The computer is almost out of free working memory (RAM). It may freeze or force-close programs to recover, so close large apps and check for a runaway process now.",
       "diagnostics": [
         "free -h",
         "ps -eo pid,ppid,user,%mem,%cpu,comm --sort=-%mem | head -n 20",
@@ -120,6 +127,7 @@
       "default_severity": "WARN",
       "title": "Swap space utilization is high",
       "significance": "Heavy swap usage slows system responsiveness and signals past or ongoing RAM pressure.",
+      "plain_english": "The computer is leaning heavily on disk space as extra memory (swap). This can make it feel slow and usually means physical RAM is under pressure.",
       "diagnostics": [
         "swapon --show",
         "vmstat 1 5",
@@ -138,6 +146,7 @@
       "default_severity": "WARN",
       "title": "One or more systemd units are in a failed state",
       "significance": "A background service or scheduled task crashed or failed to start cleanly.",
+      "plain_english": "A background service or scheduled task (`{UNIT}`) failed to start or crashed. Check what it does; if it matters for your system, restart or repair it soon.",
       "diagnostics": [
         "systemctl --failed --no-pager",
         "systemctl status {UNIT} --no-pager -l",
@@ -164,6 +173,7 @@
       "default_severity": "NOTICE",
       "title": "System reboot required to apply updates",
       "significance": "Kernel or core system library updates remain pending until the next restart.",
+      "plain_english": "A system update needs a restart to take effect. Save your work and restart when convenient; no emergency action is needed.",
       "diagnostics": [
         "cat /var/run/reboot-required.pkgs 2>/dev/null || ls -l /var/run/reboot-required",
         "uname -r"
@@ -181,6 +191,7 @@
       "default_severity": "WARN",
       "title": "Package database inconsistency or broken dependencies detected",
       "significance": "Future package installations or upgrades will fail until dpkg/APT state is repaired.",
+      "plain_english": "The list of installed software is damaged or has broken dependencies. Installing or updating programs may fail until it is repaired, so fix it soon.",
       "diagnostics": [
         "dpkg --audit",
         "sudo apt-get check",
@@ -200,6 +211,7 @@
       "default_severity": "INFO",
       "title": "One or more packages are held back from upgrades",
       "significance": "Held packages will not receive automatic bugfixes or security patches until unheld.",
+      "plain_english": "Some installed packages are pinned to their current version. They will not get updates until they are released from hold; no urgent action is needed unless you need those fixes.",
       "diagnostics": [
         "apt-mark showhold"
       ]
@@ -216,6 +228,7 @@
       "default_severity": "WARN",
       "title": "Uncategorized error-priority journal entries in current boot",
       "significance": "Error-priority messages not matched to mount, unit-start, kernel, or hardware categories remain. Distinct signatures below JOURNAL_WARN_DISTINCT_SIGNATURES are reported as NOTICE; at or above that threshold the finding is WARN.",
+      "plain_english": "The system log has error messages that do not fit a known category. They may be harmless startup noise, but check them soon if your computer shows problems.",
       "diagnostics": [
         "journalctl -p 3 -b --no-pager -n 50",
         "journalctl -p 3 -b --no-pager -o short-monotonic | awk '{print $2}' | sort | uniq -c | sort -nr"
@@ -233,6 +246,7 @@
       "default_severity": "CRITICAL",
       "title": "Unexpected UID 0 account configuration detected",
       "significance": "Any non-root account with UID 0 has unrestricted superuser access.",
+      "plain_english": "An account other than root has full administrator (root) powers. If you did not create it on purpose, treat it as urgent and review it immediately.",
       "diagnostics": [
         "awk -F: '$3 == 0 { print $0 }' /etc/passwd",
         "sudo grep -E '^[^:]+:[^!*]' /etc/shadow"
@@ -258,6 +272,7 @@
       "default_severity": "WARN",
       "title": "UFW host firewall is inactive or disabled",
       "significance": "Listening network services may be exposed without host firewall filtering.",
+      "plain_english": "The built-in firewall (UFW) is turned off. Turn it on soon if this computer is on a network, so incoming connections are blocked unless you allow them.",
       "diagnostics": [
         "sudo ufw status verbose",
         "ss -lntup"
@@ -283,6 +298,7 @@
       "default_severity": "WARN",
       "title": "AppArmor is disabled or has zero loaded profiles",
       "significance": "Applications run without AppArmor confinement policies.",
+      "plain_english": "The AppArmor safety layer that limits what programs can access is off or has no rules loaded. Turn it back on soon to keep apps contained if one is compromised.",
       "diagnostics": [
         "sudo aa-status",
         "cat /sys/kernel/security/lsm"
@@ -308,6 +324,7 @@
       "default_severity": "WARN",
       "title": "Temporary directory permissions or ownership differ from 1777 root",
       "significance": "Improper /tmp or /var/tmp permissions create privilege escalation or denial-of-service risks.",
+      "plain_english": "The shared temporary folder (`/tmp` or `/var/tmp`) has unusual permissions or ownership. Restore its standard setup (owned by root, with the sticky bit that stops users deleting each other's files) soon.",
       "diagnostics": [
         "stat -c '%a %U:%G %n' /tmp /var/tmp"
       ],
@@ -332,6 +349,7 @@
       "default_severity": "NOTICE",
       "title": "Large files exceeding threshold detected in home directory",
       "significance": "Large archives, ISOs, or media files may be consuming significant disk space.",
+      "plain_english": "Some large files were found in your home folder. Review them when you have time; deleting ones you do not need can free space.",
       "diagnostics": [
         "knownstate storage"
       ]
@@ -348,6 +366,7 @@
       "default_severity": "NOTICE",
       "title": "Old files detected in Downloads directory",
       "significance": "Stale installers and archives accumulate over time and consume home storage.",
+      "plain_english": "Older files are sitting in Downloads. They are safe to keep, but removing installers and archives you no longer need frees space.",
       "diagnostics": [
         "find \"$HOME/Downloads\" -type f -mtime +180 -printf '%TY-%Tm-%Td %s %p\\n' | sort | head -n 30"
       ]
@@ -357,6 +376,7 @@
       "default_severity": "INFO",
       "title": "No prior duplicate file scan report exists",
       "significance": "Run 'knownstate duplicates' to inventory duplicate files in your home directory.",
+      "plain_english": "Knownstate has not scanned for duplicate files yet. Run `knownstate duplicates` when you want to see files that take extra space; nothing is wrong.",
       "diagnostics": [
         "knownstate duplicates"
       ]
@@ -373,6 +393,7 @@
       "default_severity": "NOTICE",
       "title": "Duplicate file groups recorded in latest scan",
       "significance": "Duplicate files are occupying recoverable space in your home directory.",
+      "plain_english": "The latest scan found duplicate copies of files in your home folder. Review them when convenient; removing extra copies can free space.",
       "diagnostics": [
         "ls -lt \"${KNOWNSTATE_ROOT:-$HOME/Knownstate}/reports/duplicates_\"*.csv | head -n 5"
       ]
@@ -389,6 +410,7 @@
       "default_severity": "NOTICE",
       "title": "APT package cache exceeds warning threshold",
       "significance": "Cached .deb installer files can be safely cleared to reclaim disk space.",
+      "plain_english": "Downloaded package installer files are taking up space in the package cache. They are safe to clear when convenient, so no urgent action is needed.",
       "diagnostics": [
         "du -sh /var/cache/apt/archives"
       ],
@@ -413,6 +435,7 @@
       "default_severity": "NOTICE",
       "title": "Unused dependency packages are eligible for removal",
       "significance": "Orphaned packages occupy disk space and receive unnecessary updates.",
+      "plain_english": "Some installed packages are no longer needed by anything else. You can remove them when convenient to free space; this is optional.",
       "diagnostics": [
         "apt-get -s autoremove | grep '^Remv '"
       ],
@@ -437,6 +460,7 @@
       "default_severity": "INFO",
       "title": "Pending package updates are available",
       "significance": "Installing available updates applies bugfixes and security patches.",
+      "plain_english": "Software updates are waiting to be installed. Install them when convenient for fixes and security patches; no urgent action is needed.",
       "diagnostics": [
         "apt list --upgradable"
       ],
@@ -461,6 +485,7 @@
       "default_severity": "NOTICE",
       "title": "Systemd journal disk usage exceeds threshold",
       "significance": "Archived journal logs can be vacuumed to reclaim /var space.",
+      "plain_english": "Saved system logs are taking up a lot of disk space. You can trim old logs when convenient; they are not needed for normal operation.",
       "diagnostics": [
         "journalctl --disk-usage"
       ],
@@ -485,6 +510,7 @@
       "default_severity": "NOTICE",
       "title": "Stale temporary files found in /tmp or /var/tmp",
       "significance": "Old temporary files can be reviewed and cleaned using systemd-tmpfiles.",
+      "plain_english": "Temporary files have been left in `/tmp` or `/var/tmp` for a long time. They can be cleaned when convenient after checking nothing you need is using them.",
       "diagnostics": [
         "find /tmp /var/tmp -xdev -type f -mtime +7 2>/dev/null | head -n 30"
       ],
@@ -509,6 +535,7 @@
       "default_severity": "NOTICE",
       "title": "Historical Knownstate reports exceed age or per-type count retention",
       "significance": "Reports can be pruned by age (REPORT_RETENTION_DAYS) or by their per-type MAX_REPORTS_* cap.",
+      "plain_english": "Old Knownstate reports are above the cleanup limit. You can safely remove expired reports when convenient; no urgent action is needed.",
       "diagnostics": [
         "python3 \"${KNOWNSTATE_ROOT:-$HOME/Knownstate}/lib/report_retention.py\" count --reports-dir \"${KNOWNSTATE_REPORTS_DIR:-${KNOWNSTATE_ROOT:-$HOME/Knownstate}/reports}\" --all --days \"${REPORT_RETENTION_DAYS:-30}\" --settings \"${KNOWNSTATE_SETTINGS_FILE:-${KNOWNSTATE_ROOT:-$HOME/Knownstate}/config/settings.conf}\""
       ],
@@ -533,6 +560,7 @@
       "default_severity": "WARN",
       "title": "System load average exceeds CPU core count",
       "significance": "Sustained load above core count indicates CPU contention or heavy I/O wait.",
+      "plain_english": "The computer has more work waiting for the processor than it can handle right now. If this continues, find the busy program or slow disk; short spikes are usually harmless.",
       "diagnostics": [
         "uptime",
         "ps -eo pid,ppid,user,%cpu,%mem,state,comm --sort=-%cpu | head -n 15",
@@ -551,6 +579,7 @@
       "default_severity": "WARN",
       "title": "Defunct (zombie) processes detected",
       "significance": "A parent application is failing to reap terminated child processes.",
+      "plain_english": "Some finished programs are stuck waiting for their parent program to collect them. This usually points to a buggy app; restarting that app or the computer clears them.",
       "diagnostics": [
         "ps -eo pid,ppid,user,state,comm | awk '$4 ~ /Z/ {print $0}'"
       ]
@@ -567,6 +596,7 @@
       "default_severity": "CRITICAL",
       "title": "Block filesystem is mounted read-only",
       "significance": "The kernel often remounts a filesystem read-only after detecting disk or journal corruption.",
+      "plain_english": "A disk partition was switched to read-only mode, usually because the system found errors on it. Do not write to it or run repairs on the mounted volume; back up and inspect it now.",
       "diagnostics": [
         "findmnt -lo source,target,fstype,options | grep -E '(^|,)ro(,|$)'",
         "dmesg -T | grep -i -E 'remount|ext4-fs|xfs|btrfs|i/o error' | tail -n 25"
@@ -585,6 +615,7 @@
       "default_severity": "WARN",
       "title": "One or more /etc/fstab entries are not currently mounted",
       "significance": "A configured partition or volume failed to mount at boot or was unmounted.",
+      "plain_english": "A partition listed to mount at startup is not mounted right now. Files on it are unavailable, so check whether the drive is connected and mounted soon.",
       "diagnostics": [
         "cat /etc/fstab",
         "findmnt --verify"
@@ -610,6 +641,7 @@
       "default_severity": "NOTICE",
       "title": "Total system boot duration exceeded threshold",
       "significance": "One or more systemd services or device waits delayed startup.",
+      "plain_english": "Startup took longer than expected. Some background service or device delayed boot; check the slow list when convenient, since it is not an emergency.",
       "diagnostics": [
         "systemd-analyze",
         "systemd-analyze blame | head -n 15",
@@ -628,6 +660,7 @@
       "default_severity": "WARN",
       "title": "Unclassified kernel fault signatures found in boot log",
       "significance": "The kernel logged oops, panic, segfault, or call-trace events that do not match the memory, storage, or hardware categories.",
+      "plain_english": "The kernel (the core of the operating system) logged crash-like errors during startup. They may be harmless or a driver bug, but check them soon if the computer is unstable.",
       "diagnostics": [
         "journalctl -k -b -p err --no-pager -n 40",
         "journalctl -k -b --no-pager | grep -i -E 'bug:|call trace|kernel panic|general protection|segfault' | tail -n 30"
@@ -638,6 +671,7 @@
       "default_severity": "WARN",
       "title": "Kernel reported OOM or memory-pressure events",
       "significance": "The kernel killed processes or hit memory pressure during this boot, which can destabilize services and indicate a workload or leak problem.",
+      "plain_english": "The system ran so low on memory that the kernel had to force-close programs. Close large apps and check for a memory leak if it happens again.",
       "diagnostics": [
         "journalctl -k -b -p 3 | grep -iE 'oom-kill|out of memory|oom_reaper|killed process'",
         "ps -eo pid,user,rss,%mem,comm --sort=-rss | head -n 15"
@@ -656,6 +690,7 @@
       "default_severity": "WARN",
       "title": "Kernel reported storage I/O or filesystem errors",
       "significance": "Disk, NVMe, ATA, or filesystem errors can indicate failing hardware or corruption and may cause read-only remounts or data loss.",
+      "plain_english": "The kernel reported disk or filesystem errors during this startup. This can mean a failing drive or damaged filesystem, so back up important data and check it soon.",
       "diagnostics": [
         "journalctl -k -b -p 3 | grep -iE 'i/o error|ext4-fs error|xfs|blk_update_request|medium error'",
         "findmnt -lo source,target,fstype,options"
@@ -674,6 +709,7 @@
       "default_severity": "WARN",
       "title": "Kernel reported hardware, firmware, or driver errors",
       "significance": "Machine-check events, ACPI/firmware failures, thermal throttling, or GPU/DRM errors point at hardware or driver-level faults.",
+      "plain_english": "The kernel reported hardware, firmware, or driver problems during startup. Check system logs and hardware health soon if the issue repeats.",
       "diagnostics": [
         "journalctl -k -b -p 3 | grep -iE 'hardware error|mce:|machine check|acpi.*error|failed to load firmware|drm.*error'",
         "lspci -nnk | head -n 40"
@@ -692,6 +728,7 @@
       "default_severity": "WARN",
       "title": "Boot-time mount or filesystem-check failures",
       "significance": "A configured filesystem failed to mount or fsck reported problems during boot, which can leave services running without required storage.",
+      "plain_english": "Startup failed to mount a filesystem or found errors while checking one. Files or services may be missing, so check your drives and mount settings soon.",
       "diagnostics": [
         "journalctl -b -p 3 | grep -iE 'mount|fstab|fsck|emergency mode'",
         "systemctl --failed --type=mount",
@@ -711,6 +748,7 @@
       "default_severity": "WARN",
       "title": "Systemd units failed to start during boot",
       "significance": "Startup failures that are not currently in the failed-unit list are usually transient, but repeated failures indicate a service dependency or configuration problem.",
+      "plain_english": "A background service failed during startup, though it is not marked failed now. If this happens often, check that service's logs soon.",
       "diagnostics": [
         "journalctl -b -p 3 | grep -iE 'failed to start|dependency failed|start request repeated'",
         "systemctl --failed"
@@ -729,6 +767,7 @@
       "default_severity": "NOTICE",
       "title": "Error signatures recur across boots",
       "significance": "The same error messages appear in the current and previous boot, indicating a persistent problem rather than a one-off startup race.",
+      "plain_english": "The same error message appears in both the current and previous startup. It is a persistent annoyance rather than a one-off glitch; check it when convenient.",
       "diagnostics": [
         "journalctl -b -1 -p 3 --no-pager -o cat | sort | uniq -c | sort -nr | head -n 20",
         "journalctl -b -p 3 --no-pager -o cat | sort | uniq -c | sort -nr | head -n 20"
@@ -754,6 +793,7 @@
       "default_severity": "NOTICE",
       "title": "Crash report files detected in /var/crash",
       "significance": "A program or service crashed previously and left crash artifacts in /var/crash.",
+      "plain_english": "A program crashed earlier and left a crash report in `/var/crash`. You can inspect or remove old reports when convenient; it does not always mean a serious problem.",
       "diagnostics": [
         "ls -lh /var/crash"
       ]
@@ -770,6 +810,7 @@
       "default_severity": "WARN",
       "title": "No default network gateway route configured",
       "significance": "Without a default route, outbound network traffic beyond the local subnet will fail.",
+      "plain_english": "This computer has no default route to reach the internet. Check your network cable, Wi-Fi connection, and router soon if you need online access.",
       "diagnostics": [
         "ip -brief addr",
         "ip route show",
@@ -788,6 +829,7 @@
       "default_severity": "WARN",
       "title": "DNS resolver configuration missing or hostname lookup failed",
       "significance": "Applications cannot translate domain names into IP addresses.",
+      "plain_english": "The computer cannot turn website names into network addresses because DNS settings are missing or broken. Check your network settings or router soon; internet connections may fail even if the link is up.",
       "diagnostics": [
         "resolvectl status 2>/dev/null || cat /etc/resolv.conf",
         "getent hosts ubuntu.com"
@@ -805,6 +847,7 @@
       "default_severity": "WARN",
       "title": "Network interface packet errors detected",
       "significance": "Elevated RX/TX errors indicate cabling, driver, or wireless signal issues.",
+      "plain_english": "The network card is reporting errors sending or receiving data. Check cables, Wi-Fi signal, and drivers soon if the connection is unreliable.",
       "diagnostics": [
         "ip -s link"
       ]
@@ -821,6 +864,7 @@
       "default_severity": "WARN",
       "title": "Root filesystem usage increased sharply since last baseline",
       "significance": "Rapid disk consumption can exhaust free space even before static capacity thresholds are crossed.",
+      "plain_english": "The main drive filled up quickly compared with the last snapshot. Find what recently grew before free space runs out.",
       "diagnostics": [
         "sudo du -xhd 1 / 2>/dev/null | sort -h | tail -n 15",
         "du -xhd 1 \"$HOME\" 2>/dev/null | sort -h | tail -n 15",
@@ -832,6 +876,7 @@
       "default_severity": "NOTICE",
       "title": "Systemd journal size grew significantly since last baseline",
       "significance": "Rapid journal growth indicates a noisy or repeatedly failing service writing high log volume.",
+      "plain_english": "The system log grew much larger since the last snapshot. A noisy or failing service may be writing many messages; check when convenient.",
       "diagnostics": [
         "journalctl --disk-usage",
         "journalctl -b -p err --no-pager -n 30"
@@ -842,6 +887,7 @@
       "default_severity": "WARN",
       "title": "New failed systemd unit(s) appeared since last baseline",
       "significance": "A service that was healthy in the previous baseline has entered a failed state.",
+      "plain_english": "A background service that was healthy before is now failed. Check its logs and restart or repair it soon.",
       "diagnostics": [
         "systemctl --failed --no-pager",
         "systemctl --user --failed --no-pager"
@@ -859,6 +905,7 @@
       "default_severity": "NOTICE",
       "title": "Software or persistence configuration changes detected since last snapshot",
       "significance": "Reviewing recently added/upgraded packages or newly enabled services helps trace unexpected behavior.",
+      "plain_english": "Installed software, startup services, or scheduled jobs changed since the last snapshot. Review the list when convenient to confirm the changes were intentional.",
       "diagnostics": [
         "knownstate changes",
         "grep -E '^(Start-Date|Commandline|Install|Upgrade|Remove):' /var/log/apt/history.log | tail -n 25",
@@ -877,6 +924,7 @@
       "default_severity": "INFO",
       "title": "System booted using UEFI firmware",
       "significance": "Firmware boot mode affects boot entries, secure boot, and firmware update tooling.",
+      "plain_english": "This computer started in modern UEFI mode. This is normal information; no action is needed.",
       "diagnostics": [
         "find /sys/firmware/efi -maxdepth 1",
         "findmnt /sys/firmware/efi"
@@ -887,6 +935,7 @@
       "default_severity": "INFO",
       "title": "System appears to boot using legacy BIOS firmware",
       "significance": "Legacy BIOS boot changes boot-entry management and may lack secure boot or EFI runtime features.",
+      "plain_english": "This computer started in older legacy BIOS mode. This is mostly informational, though UEFI is needed for some modern security features.",
       "diagnostics": [
         "ls -la /sys/firmware",
         "dmesg | grep -iE 'BIOS|UEFI|EFI'"
@@ -897,6 +946,7 @@
       "default_severity": "INFO",
       "title": "System is running in a virtualized or container environment",
       "significance": "Virtualized hosts have different hardware visibility, kernel modules, and performance baselines than bare metal.",
+      "plain_english": "This system is running inside a virtual machine or container. Hardware readings can differ from a physical computer; no action is needed.",
       "diagnostics": [
         "systemd-detect-virt",
         "grep -E 'docker|lxc|kubepods' /proc/1/cgroup"
@@ -907,6 +957,7 @@
       "default_severity": "WARN",
       "title": "Unexpected externally bound TCP/UDP listener",
       "significance": "A service is reachable from the network instead of localhost only. Exposure is only acceptable when intentional, firewalled, and authenticated.",
+      "plain_english": "A program is accepting network connections from other machines, not just this computer. Keep it only if you intended to share it, and make sure the firewall protects it soon.",
       "diagnostics": [
         "ss -tulnp",
         "ss -tulnp | grep -vE '127\\.|\\[::1\\]|::1'",
@@ -936,6 +987,7 @@
       "default_severity": "WARN",
       "title": "Security-pocket package updates are pending",
       "significance": "Pending security updates leave known vulnerabilities unpatched on the host.",
+      "plain_english": "Security updates are available but not installed yet. Install them soon to close known security holes.",
       "diagnostics": [
         "apt-get -s upgrade | grep '^Inst ' | grep -i security",
         "apt list --upgradable 2>/dev/null | grep -i security",
@@ -985,6 +1037,7 @@
       "default_severity": "WARN",
       "title": "Privileged group membership changed since baseline",
       "significance": "A user was added to or removed from sudo/admin after the baseline, which changes who can gain root privileges.",
+      "plain_english": "The list of administrator users changed since the first check. Confirm that you or someone you trust made the change; otherwise review it soon.",
       "diagnostics": [
         "getent group sudo",
         "getent group admin",
@@ -1023,6 +1076,7 @@
       "default_severity": "WARN",
       "title": "Critical configuration file changed since baseline",
       "significance": "A tracked critical configuration file changed its SHA-256 checksum, which can weaken boot, firewall, or SSH posture.",
+      "plain_english": "An important system file (boot, firewall, or remote login settings) changed since the first check. Confirm the change was intentional; if not, review it soon.",
       "diagnostics": [
         "sha256sum /etc/fstab /etc/ufw/ufw.conf /etc/ssh/sshd_config",
         "cat snapshots/security_baseline.json"
@@ -1051,6 +1105,7 @@
       "default_severity": "WARN",
       "title": "World-writable file or non-sticky directory in a sensitive path",
       "significance": "A world-writable file or directory can be modified by any local user; in sensitive paths that can escalate to code execution or configuration tampering.",
+      "plain_english": "A file or folder in a sensitive system location can be changed by any user. That can let another user tamper with the system, so fix the permissions soon.",
       "diagnostics": [
         "find /etc /usr/local/bin /usr/local/sbin -xdev -maxdepth 3 -perm -0002 ! -type l -exec ls -ld {} +",
         "namei -l /path/to/flagged/entry",
@@ -1081,6 +1136,7 @@
       "default_severity": "WARN",
       "title": "CPU/package temperature exceeds the warning threshold",
       "significance": "A temperature at or above the warning threshold usually points to blocked airflow, dust buildup, a failing fan, or a sustained heavy load.",
+      "plain_english": "The processor is running hot. Check that fans spin and vents are clear; repeated high readings can mean dust, a failing fan, or too much load.",
       "diagnostics": [
         "sensors",
         "sensors | grep -E 'temp|Package|Core'",
@@ -1101,6 +1157,7 @@
       "default_severity": "CRITICAL",
       "title": "CPU/package temperature reaches the critical threshold",
       "significance": "At the critical threshold the CPU may throttle or shut itself down; sustained readings risk instability and hardware damage.",
+      "plain_english": "The processor is at a dangerous temperature and may slow down or shut off to protect itself. Stop heavy work, let it cool, and check cooling now.",
       "diagnostics": [
         "sensors",
         "sensors -j",
@@ -1121,6 +1178,7 @@
       "default_severity": "INFO",
       "title": "Thermal monitoring data is unavailable",
       "significance": "Without readable temperature sensors or a usable current-boot kernel log the toolkit cannot detect overheating or throttling; install lm-sensors or unlock journal access and run the audit again.",
+      "plain_english": "Knownstate could not read temperature sensors or the startup log. Install `lm-sensors` or allow access to the system log if you want overheating checks; no problem was found.",
       "diagnostics": [
         "command -v sensors",
         "ls /sys/class/thermal/",
@@ -1143,6 +1201,7 @@
       "default_severity": "WARN",
       "title": "CPU/package thermal throttling detected in the current boot",
       "significance": "Thermal throttling slows the CPU to protect it; repeated events point to inadequate cooling or a sustained thermal load.",
+      "plain_english": "The processor slowed itself down to avoid overheating during this startup. Improve cooling or reduce heavy load soon if this repeats.",
       "diagnostics": [
         "journalctl -k -b -q --no-pager | grep -Ei 'thermal.*throttl|package temperature above threshold|cpu clock throttled'",
         "sensors",
@@ -1174,6 +1233,7 @@
       "default_severity": "CRITICAL",
       "title": "Drive SMART health self-assessment failed",
       "significance": "A failing SMART health status means the drive itself predicts imminent failure; copy irreplaceable data off it before anything else.",
+      "plain_english": "The drive's own health check says it may fail soon. Copy important files off it now and plan to replace the drive.",
       "diagnostics": [
         "sudo smartctl -H /dev/sda",
         "sudo smartctl -a /dev/sda",
@@ -1194,6 +1254,7 @@
       "default_severity": "INFO",
       "title": "Drive SMART health is unavailable",
       "significance": "SMART health needs root privileges or smartmontools support; without it a failing drive can go unnoticed until it fails outright.",
+      "plain_english": "The drive health check could not run, usually because it needs administrator rights or `smartmontools`. Install or allow it if you want early warning of drive failure; no fault was detected.",
       "diagnostics": [
         "command -v smartctl",
         "lsblk -d -o NAME,TYPE,MODEL",

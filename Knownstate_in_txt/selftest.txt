@@ -183,6 +183,73 @@ PY
         record_pass "Catalog validation rejects undeclared {PLACEHOLDER}"
     fi
     rm -f -- "$tmp_catalog"
+
+    local plain_dir plain_valid_status=0 plain_empty_status=0
+    local plain_nonstring_status=0 plain_unknown_status=0 missing_plain
+    plain_dir=$(mktemp -d "/tmp/knownstate_plain_catalog.XXXXXX")
+    python3 - "$KNOWNSTATE_CATALOG_FILE" "$plain_dir" <<'PY'
+import json, sys
+from pathlib import Path
+
+source = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+out = Path(sys.argv[2])
+first_id = next(iter(source["findings"]))
+
+def write(name, value):
+    data = json.loads(json.dumps(source))
+    data["findings"][first_id]["plain_english"] = value
+    (out / name).write_text(json.dumps(data), encoding="utf-8")
+
+write("valid.json", "A clear explanation about {UNIT}.")
+write("empty.json", "   ")
+write("nonstring.json", 42)
+write("unknown.json", "A clear explanation about {NOT_ALLOWED}.")
+PY
+    python3 "$KNOWNSTATE_FINDINGS_ENGINE" validate-catalog "$plain_dir/valid.json" >/dev/null 2>&1 || plain_valid_status=$?
+    python3 "$KNOWNSTATE_FINDINGS_ENGINE" validate-catalog "$plain_dir/empty.json" >/dev/null 2>&1 || plain_empty_status=$?
+    python3 "$KNOWNSTATE_FINDINGS_ENGINE" validate-catalog "$plain_dir/nonstring.json" >/dev/null 2>&1 || plain_nonstring_status=$?
+    python3 "$KNOWNSTATE_FINDINGS_ENGINE" validate-catalog "$plain_dir/unknown.json" >/dev/null 2>&1 || plain_unknown_status=$?
+
+    if (( plain_valid_status == 0 )); then
+        record_pass "Catalog validation accepts a valid plain_english field with allowed placeholders"
+    else
+        record_fail "Catalog validation rejected valid plain_english (exit $plain_valid_status)"
+    fi
+    if (( plain_empty_status != 0 )); then
+        record_pass "Catalog validation rejects empty plain_english"
+    else
+        record_fail "Catalog validation accepted empty plain_english"
+    fi
+    if (( plain_nonstring_status != 0 )); then
+        record_pass "Catalog validation rejects non-string plain_english"
+    else
+        record_fail "Catalog validation accepted non-string plain_english"
+    fi
+    if (( plain_unknown_status != 0 )); then
+        record_pass "Catalog validation rejects unknown placeholders in plain_english"
+    else
+        record_fail "Catalog validation accepted an undeclared placeholder in plain_english"
+    fi
+
+    missing_plain=$(python3 - "$KNOWNSTATE_CATALOG_FILE" <<'PY'
+import json, sys
+
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+missing = [
+    fid
+    for fid, entry in data["findings"].items()
+    if entry.get("default_severity") != "PASS"
+    and not (isinstance(entry.get("plain_english"), str) and entry["plain_english"].strip())
+]
+print(",".join(sorted(missing)))
+PY
+)
+    if [[ -z "$missing_plain" ]]; then
+        record_pass "Every non-PASS catalog finding includes plain_english"
+    else
+        record_fail "Non-PASS findings missing plain_english: $missing_plain"
+    fi
+    rm -rf -- "$plain_dir"
 }
 
 # ------------------------------------------------------------
@@ -300,11 +367,29 @@ EOF
         record_fail "render-investigate output incomplete: $investigate_out"
     fi
 
+    local investigate_sig_line investigate_plain_line
+    investigate_sig_line=$(printf '%s\n' "$investigate_out" | grep -n '^Significance : ' | cut -d: -f1 || true)
+    investigate_plain_line=$(printf '%s\n' "$investigate_out" | grep -n '^In Plain English : ' | cut -d: -f1 || true)
+    if [[ -n "$investigate_sig_line" && -n "$investigate_plain_line" ]] \
+        && (( investigate_plain_line == investigate_sig_line + 1 )) \
+        && [[ "$investigate_out" == *"In Plain English : Downloaded package installer files are taking up space in the package cache."* ]]; then
+        record_pass "render-investigate prints In Plain English right after Significance"
+    else
+        record_fail "render-investigate is missing the In Plain English line or its position"
+    fi
+
     investigate_ctx_out=$(python3 "$KNOWNSTATE_FINDINGS_ENGINE" render-investigate KNOWNSTATE_SERVICE_FAILURE UNIT=demo.service 2>&1 || true)
     if [[ "$investigate_ctx_out" == *"systemctl status demo.service --no-pager -l"* ]]; then
         record_pass "render-investigate applies {KEY} context substitution"
     else
         record_fail "render-investigate context substitution failed"
+    fi
+
+    if [[ "$investigate_ctx_out" == *"In Plain English : "*"demo.service"* ]] \
+        && [[ "$investigate_ctx_out" != *"{UNIT}"* ]]; then
+        record_pass "render-investigate substitutes {KEY} placeholders in plain_english"
+    else
+        record_fail "render-investigate did not substitute plain_english placeholders"
     fi
 
     if python3 "$KNOWNSTATE_FINDINGS_ENGINE" render-investigate KNOWNSTATE_NOT_A_REAL_ID >/dev/null 2>&1; then
