@@ -149,8 +149,10 @@ knownstate investigate KNOWNSTATE_APT_CACHE_LARGE
 
 This read-only drill-down explains what the finding means, shows safe
 diagnostic commands, and, when a safe fix exists, shows the exact command, a
-preview (dry run), and how to verify the result. You can also look up a topic
-such as `knownstate investigate storage` or `knownstate investigate services`.
+preview (dry run), and how to verify the result. The output includes an
+**In Plain English** line that explains the finding in everyday terms and
+whether you need to act soon. You can also look up a topic such as
+`knownstate investigate storage` or `knownstate investigate services`.
 
 ### 4. `knownstate timer enable overview` — Schedule automatic reports
 

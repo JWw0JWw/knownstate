@@ -621,6 +621,12 @@ def render_investigate(argv: List[str]) -> int:
     print(f"Severity     : {entry.get('default_severity', 'INFO')}")
     print(f"Title        : {entry.get('title', '')}")
     print(f"Significance : {entry.get('significance', '')}")
+    plain_english = entry.get("plain_english")
+    if plain_english:
+        print(
+            "In Plain English : "
+            + substitute_placeholders(plain_english, context)
+        )
 
     diagnostics = entry.get("diagnostics", [])
     if diagnostics:
@@ -771,6 +777,15 @@ def validate_catalog(catalog_path: Path) -> int:
             print(f"ERROR: Finding '{fid}' diagnostics must be a list", file=sys.stderr)
             errors += 1
 
+        if "plain_english" in entry:
+            plain_english = entry.get("plain_english")
+            if not isinstance(plain_english, str) or not plain_english.strip():
+                print(
+                    f"ERROR: Finding '{fid}' plain_english must be a non-empty string",
+                    file=sys.stderr,
+                )
+                errors += 1
+
         remediation = entry.get("remediation")
         if remediation is None:
             continue
@@ -858,6 +873,10 @@ def validate_catalog(catalog_path: Path) -> int:
                     re.findall(
                         r"\{([A-Z0-9_]+)\}", remediation.get(field_name) or ""
                     )
+                )
+            if isinstance(entry.get("plain_english"), str):
+                used_placeholders.update(
+                    re.findall(r"\{([A-Z0-9_]+)\}", entry["plain_english"])
                 )
 
         undeclared = used_placeholders - allowed_placeholders

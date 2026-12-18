@@ -185,6 +185,103 @@ else
     fail "Diagnostic catalog validation failed"
 fi
 
+# Plain-English catalog field rendering and validation.
+investigate_plain=$(python3 "$ROOT/lib/findings_engine.py" render-investigate KNOWNSTATE_APT_CACHE_LARGE 2>/dev/null || true)
+if printf '%s\n' "$investigate_plain" | awk '
+    /^Significance : / { sig = NR }
+    /^In Plain English : / { plain = NR }
+    END { exit !(sig && plain && plain == sig + 1) }
+' && [[ "$investigate_plain" == *"In Plain English : Downloaded package installer files are taking up space in the package cache."* ]]; then
+    pass "Findings engine prints In Plain English right after Significance"
+else
+    fail "Findings engine In Plain English line missing or misplaced"
+fi
+
+investigate_plain_unit=$(python3 "$ROOT/lib/findings_engine.py" render-investigate KNOWNSTATE_SERVICE_FAILURE UNIT=demo.service 2>/dev/null || true)
+if [[ "$investigate_plain_unit" == *"In Plain English : "*"demo.service"* \
+    && "$investigate_plain_unit" != *"{UNIT}"* ]]; then
+    pass "Findings engine substitutes {KEY} placeholders in plain_english"
+else
+    fail "Findings engine plain_english placeholder substitution failed"
+fi
+
+plain_catalog_dir=$(mktemp -d "/tmp/knownstate_plain_catalog.XXXXXX")
+python3 - "$ROOT/config/diagnostic_catalog.json" "$plain_catalog_dir" <<'PY'
+import json, sys
+from pathlib import Path
+
+source = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+out = Path(sys.argv[2])
+first_id = next(iter(source["findings"]))
+
+def write(name, value):
+    data = json.loads(json.dumps(source))
+    data["findings"][first_id]["plain_english"] = value
+    (out / name).write_text(json.dumps(data), encoding="utf-8")
+
+write("valid.json", "A clear explanation about {UNIT}.")
+write("empty.json", "   ")
+write("nonstring.json", 42)
+write("unknown.json", "A clear explanation about {NOT_ALLOWED}.")
+PY
+
+plain_valid_status=0
+python3 "$ROOT/lib/findings_engine.py" validate-catalog "$plain_catalog_dir/valid.json" >/dev/null 2>&1 || plain_valid_status=$?
+plain_empty_status=0
+python3 "$ROOT/lib/findings_engine.py" validate-catalog "$plain_catalog_dir/empty.json" >/dev/null 2>&1 || plain_empty_status=$?
+plain_nonstring_status=0
+python3 "$ROOT/lib/findings_engine.py" validate-catalog "$plain_catalog_dir/nonstring.json" >/dev/null 2>&1 || plain_nonstring_status=$?
+plain_unknown_status=0
+python3 "$ROOT/lib/findings_engine.py" validate-catalog "$plain_catalog_dir/unknown.json" >/dev/null 2>&1 || plain_unknown_status=$?
+
+if (( plain_valid_status == 0 )); then
+    pass "Catalog validation accepts a valid plain_english field with allowed placeholders"
+else
+    fail "Catalog validation rejected valid plain_english"
+fi
+if (( plain_empty_status != 0 )); then
+    pass "Catalog validation rejects empty plain_english"
+else
+    fail "Catalog validation accepted empty plain_english"
+fi
+if (( plain_nonstring_status != 0 )); then
+    pass "Catalog validation rejects non-string plain_english"
+else
+    fail "Catalog validation accepted non-string plain_english"
+fi
+if (( plain_unknown_status != 0 )); then
+    pass "Catalog validation rejects unknown placeholders in plain_english"
+else
+    fail "Catalog validation accepted an undeclared placeholder in plain_english"
+fi
+
+if python3 - "$ROOT/config/diagnostic_catalog.json" <<'PY'
+import json, sys
+
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+missing = [
+    fid
+    for fid, entry in data["findings"].items()
+    if entry.get("default_severity") != "PASS"
+    and not (isinstance(entry.get("plain_english"), str) and entry["plain_english"].strip())
+]
+raise SystemExit(1 if missing else 0)
+PY
+then
+    pass "Every non-PASS catalog finding includes plain_english"
+else
+    fail "One or more non-PASS findings lack plain_english"
+fi
+rm -rf -- "$plain_catalog_dir"
+
+if grep -qF 'In Plain English' "$ROOT/README.md" \
+    && grep -qF 'In Plain English' "$ROOT/GETTING_STARTED.md" \
+    && grep -qF '"plain_english"' "$ROOT/AGENTS.md"; then
+    pass "Docs describe the plain-English investigate explanation"
+else
+    fail "Docs do not mention the plain_english catalog field or In Plain English output"
+fi
+
 # Verify non-destructive help and argument rejection guards.
 if bash "$ROOT/modules/maintenance/maintenance_actions.sh" clean-cache --help >/dev/null 2>&1; then
     fail "Extra action arguments rejected safely"
