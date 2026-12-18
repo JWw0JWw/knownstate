@@ -1,0 +1,191 @@
+# Getting Started with Knownstate
+
+Welcome! This guide walks you through Knownstate in plain English. You do not
+need to be a Linux expert or know how to read code. If you use Ubuntu or
+Debian on your own computer, you can follow along step by step.
+
+## What Knownstate Does (in Plain English)
+
+Knownstate is a **read-only health check and dashboard** for your Ubuntu or
+Debian PC. You run it when you want to check that your computer is healthy.
+
+- It **looks** at your system and prints a short summary. It does **not**
+  change settings or delete files.
+- It does **not** run in the background. Nothing happens until you start a
+  command.
+- It does **not** ask for `sudo` (the administrator password) during normal
+  checks. Everything runs with your normal user account.
+- It saves a complete report in the `reports/` folder and shows the most
+  important findings in your terminal.
+
+Think of it like a health check for your computer: it takes readings, points
+out things worth checking, and tells you what command to run if you want a
+closer look. Fixes are always separate, optional steps that show what they
+will do and ask for your confirmation first.
+
+## Why It's Useful on Your System
+
+Small problems are easier to fix early. Knownstate looks for:
+
+- **Low disk space** — full disks can stop updates, apps, and backups.
+- **Drive health and high temperatures** — SMART drive warnings and hot CPUs
+  can signal hardware trouble before a failure.
+- **Boot errors** — repeated startup problems or failed background services.
+- **Leftover update caches** — downloaded package files that take up space and
+  can be cleaned safely.
+- **Unexpected system changes** — new startup services, changed security
+  settings, or pending security updates.
+
+You get a short summary first. If something needs attention, Knownstate shows
+a stable finding ID (a name like `KNOWNSTATE_APT_CACHE_LARGE`) that you can
+look up for details and suggested next steps.
+
+## Step-by-Step Download & Setup
+
+Knownstate needs only Bash and Python 3, which are already on a standard
+Ubuntu or Debian install. There are two ways to get it.
+
+### Option A: Download with `git clone`
+
+Open a terminal and run:
+
+```bash
+git clone https://github.com/JWw0JWw/knownstate.git
+cd knownstate
+./scripts/install.sh
+```
+
+### Option B: Download the ZIP from GitHub
+
+1. Open <https://github.com/JWw0JWw/knownstate> in a browser.
+2. Click the green **Code** button, then **Download ZIP**.
+3. Extract the ZIP file (for example, right-click it and choose **Extract
+   Here**).
+4. Open a terminal in the extracted folder. On most desktop systems you can
+   right-click inside the folder and choose **Open in Terminal**.
+
+Then make the scripts executable and install:
+
+```bash
+chmod +x knownstate scripts/install.sh
+./scripts/install.sh
+```
+
+The installer does not need `sudo` and does not edit your shell settings. It
+creates a `knownstate` command link in `~/.local/bin` and sets up the runtime
+folders. If the installer says `~/.local/bin` is not on your `PATH`, add it
+yourself:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+You can also run Knownstate directly from the folder without installing:
+
+```bash
+./knownstate help
+```
+
+Check that installation worked:
+
+```bash
+knownstate --version
+```
+
+## Your First 4 Commands (How Everything Chains Together)
+
+Each command answers a question, and the next command goes one level deeper.
+
+### 1. `knownstate doctor` — Check your setup
+
+```bash
+knownstate doctor
+```
+
+This first-run check makes no changes. It confirms that Bash, Python 3, the
+configuration files, and the report folders are ready, and it lists optional
+tools that add extra checks. If something is missing, it tells you what to do.
+
+### 2. `knownstate overview` — See the big picture
+
+```bash
+knownstate overview
+```
+
+This runs every read-only audit and prints a compact summary. At the end you
+see counts and a **CONCERNS** list. Each concern shows a finding ID and the
+exact `knownstate investigate ...` command to learn more. The complete report
+is saved in `reports/`; add `--full` to read it in the terminal.
+
+The summary uses four labels:
+
+- **`[PASS]`** — this check ran and looks good.
+- **`[INFO]`** — helpful information; nothing is wrong and no action is needed.
+- **`[NOTICE]`** — worth knowing. Often harmless or an optional cleanup.
+- **`[WARN]`** — needs attention soon. Investigate the finding to see what to do.
+
+A `[CRITICAL]` label can also appear for urgent problems; treat it like a
+`[WARN]` that should be checked first.
+
+### 3. `knownstate investigate <ID>` — Ask "what does this mean?"
+
+Pick any finding ID from the concerns list and run:
+
+```bash
+knownstate investigate KNOWNSTATE_APT_CACHE_LARGE
+```
+
+This read-only drill-down explains what the finding means, shows safe
+diagnostic commands, and, when a safe fix exists, shows the exact command, a
+preview (dry run), and how to verify the result. You can also look up a topic
+such as `knownstate investigate storage` or `knownstate investigate services`.
+
+### 4. `knownstate timer enable overview` — Schedule automatic reports
+
+```bash
+knownstate timer enable overview
+```
+
+This turns on a scheduled report using your normal user account (no `sudo`).
+The timer runs `knownstate overview` on the default schedule and saves the
+report in `reports/`. Even an automated report stays read-only.
+
+Related timer commands:
+
+```bash
+knownstate timer status
+knownstate timer disable overview
+```
+
+If you do not want scheduled reports, skip this step. Knownstate never enables
+a timer on its own. Do not run `knownstate timer` with `sudo`.
+
+## How to Verify It's Safe & Ask Questions
+
+You do not have to take safety on trust:
+
+- **Check the setup yourself:** `knownstate doctor` is read-only and reports
+  exactly what is present and writable, with no changes and no `sudo`.
+- **Read the details:** normal audits never change settings, install packages,
+  or edit files. Actions that change the system live in separate commands with
+  a preview and a confirmation prompt.
+- **No hidden activity:** there are no background daemons (unless you enable
+  the optional user timer), no telemetry, and no network service.
+
+Have a question or a problem?
+
+- **Questions, ideas, and distro quirks:** open a thread in
+  [GitHub Discussions](https://github.com/JWw0JWw/knownstate/discussions).
+- **Bugs and feature requests:** open an
+  [Issue](https://github.com/JWw0JWw/knownstate/issues). The repository has
+  [bug report](https://github.com/JWw0JWw/knownstate/issues/new?template=bug_report.md)
+  and
+  [feature request](https://github.com/JWw0JWw/knownstate/issues/new?template=feature_request.md)
+  templates that ask for the details needed to help you.
+
+When sharing output, remove any personal information such as usernames or host
+names first.
+
+For the full technical documentation, module list, configuration options, and
+safety tiers, see [README.md](README.md). For the built-in help, run
+`knownstate help`.

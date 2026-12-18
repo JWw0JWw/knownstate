@@ -11,6 +11,8 @@ guarded remediation. Version **0.8.0**.
 
 > Renamed from `sysmaint`. The old command name still works as an alias and will be removed at v1.0.
 
+> **New to Linux, Ubuntu/Debian, or GitHub?** Read **[GETTING_STARTED.md](GETTING_STARTED.md)** for a plain-English walkthrough of what Knownstate does, why it's safe, and how to install and run it in 3 minutes.
+
 The project is read-only by default. Routine audits never modify system state,
 never change permissions, and never prompt for a root password. Remediation is a
 separate, explicit action workflow with a preview and confirmation gate.
@@ -459,6 +461,18 @@ every checkpoint. A GitHub source tarball or zip download has no `.git` metadata
 the helper then enumerates the extracted files, and the test suites report
 `Skipped git mirror drift check (not a Git work tree)` while keeping strict
 `--check` enforcement in a real checkout.
+
+## Documentation and support
+
+- **[GETTING_STARTED.md](GETTING_STARTED.md)** is a plain-English walkthrough
+  for newer Ubuntu/Debian and GitHub users: what Knownstate does, why it is
+  safe, how to install it, and the first four commands to run.
+- **Questions, ideas, and distro quirks:** open a thread in
+  [GitHub Discussions](https://github.com/JWw0JWw/knownstate/discussions).
+- **Bugs and feature requests:** open an
+  [Issue](https://github.com/JWw0JWw/knownstate/issues) using the
+  [bug report](.github/ISSUE_TEMPLATE/bug_report.md) or
+  [feature request](.github/ISSUE_TEMPLATE/feature_request.md) template.
 
 ## License
 

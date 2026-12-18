@@ -7,8 +7,10 @@ Knownstate
 │       └── ci.yml
 ├── .gitignore
 ├── AGENTS.md
+├── GETTING_STARTED.md
 ├── Knownstate_in_txt/
 │   ├── AGENTS.txt
+│   ├── GETTING_STARTED.txt
 │   ├── Knownstate_Tree.txt
 │   ├── PROGRESS.txt
 │   ├── README.txt
@@ -109,4 +111,4 @@ Knownstate
 └── tests/
     └── test_structure.sh
 
-29 directories, 80 files
+29 directories, 82 files

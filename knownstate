@@ -124,6 +124,10 @@ Report output:
         knownstate health --quiet
         knownstate boot --full
 
+New to Knownstate? Read GETTING_STARTED.md for a plain-English walkthrough.
+Feedback, questions, or distro quirks? Open a Discussion or Issue at:
+  https://github.com/JWw0JWw/knownstate
+
 HELP
     printf '\nProject location:\n    %s\n' "$KNOWNSTATE_ROOT"
 }
