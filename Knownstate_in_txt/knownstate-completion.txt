@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Bash Completion
 # File: scripts/knownstate-completion.bash
-# Version: 0.8.0
+# Version: 0.8.1
 # Static completion only: no filesystem scans or command execution.
 # Source this file, or let bash-completion load the installed symlink.
 # ============================================================
@@ -18,7 +18,7 @@ _knownstate() {
 
     commands="help version test selftest health boot network storage \
 hardware duplicates backup security packages diagnostics doctor tour \
-timer maintenance log overview trends changes investigate"
+whats-new timer maintenance log overview trends changes investigate"
     reports="overview health boot network storage security packages \
 maintenance hardware duplicates"
     timer_actions="status enable disable interval reset notify help"
@@ -63,6 +63,10 @@ clean-reports update-index upgrade help"
             ;;
         tour)
             COMPREPLY=( $(compgen -W "--non-interactive --step 1 2 3 help" -- "$cur") )
+            return 0
+            ;;
+        whats-new)
+            COMPREPLY=( $(compgen -W "--all --check help" -- "$cur") )
             return 0
             ;;
         duplicates)

@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Linux System Maintenance Toolkit
 # Main command interface
-# Version: 0.8.0
+# Version: 0.8.1
 # ============================================================
 
 set -o nounset
@@ -36,7 +36,9 @@ if [[ ! -f "$KNOWNSTATE_CONFIG" ]]; then
 fi
 knownstate_source_settings "$KNOWNSTATE_CONFIG"
 
-KNOWNSTATE_VERSION="0.8.0"
+KNOWNSTATE_VERSION="0.8.1"
+export KNOWNSTATE_VERSION
+knownstate_maybe_show_upgrade_notice "$@"
 
 # ------------------------------------------------------------
 # Help
@@ -67,6 +69,7 @@ Available commands:
     diagnostics   Read-only system hardware and environment inventory
     doctor        Read-only environment and readiness check for this host
     tour          Interactive read-only onboarding walkthrough (--non-interactive, --step <1|2|3>)
+    whats-new     Show recent release notes (offline; --all, --check)
     timer         Manage scheduled systemd user report timers and notifications
     maintenance   Run maintenance audit (--json|--full|--quiet) or action (clean-cache, autoremove, etc.)
     log           Display maintenance log
@@ -82,6 +85,7 @@ Examples:
     knownstate version
     knownstate doctor
     knownstate tour
+    knownstate whats-new
     knownstate test
     knownstate health
     knownstate boot
@@ -267,6 +271,10 @@ case "${1:-help}" in
 
     tour)
         bash "$KNOWNSTATE_ROOT/modules/tour/tour.sh" "${@:2}"
+        ;;
+
+    whats-new)
+        bash "$KNOWNSTATE_ROOT/modules/whats_new/whats_new.sh" "${@:2}"
         ;;
 
     timer)

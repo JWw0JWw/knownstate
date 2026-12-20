@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Baseline Snapshot & Trend Analysis Engine
 # File: lib/baseline_engine.py
-# Version: 0.8.0
+# Version: 0.8.1
 # ============================================================
 
 import json

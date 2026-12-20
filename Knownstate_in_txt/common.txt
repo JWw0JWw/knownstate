@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Shared Library
 # File: lib/common.sh
-# Version: 0.8.0
+# Version: 0.8.1
 # ============================================================
 
 # ------------------------------------------------------------
@@ -106,6 +106,46 @@ banner() {
     printf '  KNOWNSTATE - Linux System Maintenance Toolkit\n'
     printf '============================================================\n'
     printf '\n'
+}
+
+# After an upgrade, print one offline reminder to read the release notes.
+# The first run writes the current version silently. Machine-readable and
+# quiet output, help/version text, doctor, tour, and selftest stay untouched.
+knownstate_maybe_show_upgrade_notice() {
+    local version="${KNOWNSTATE_VERSION:-}"
+    local command="${1:-help}"
+    local arg state_file previous
+
+    [[ -n "$version" ]] || return 0
+
+    for arg in "$@"; do
+        case "$arg" in
+            --json|--quiet|help|-h|--help)
+                return 0
+                ;;
+        esac
+    done
+
+    case "$command" in
+        doctor|tour|selftest|test|help|-h|--help|version|-v|--version)
+            return 0
+            ;;
+    esac
+
+    state_file="${KNOWNSTATE_LAST_SEEN_FILE:-$KNOWNSTATE_ROOT/snapshots/.last_seen_version}"
+    if [[ ! -f "$state_file" ]]; then
+        mkdir -p -- "$(dirname -- "$state_file")" 2>/dev/null || true
+        printf '%s\n' "$version" > "$state_file" 2>/dev/null || true
+        return 0
+    fi
+
+    previous=""
+    IFS= read -r previous < "$state_file" || true
+    if [[ "$previous" != "$version" ]]; then
+        info "Updated to Knownstate v${version} — run 'knownstate whats-new' to see what was added."
+        printf '%s\n' "$version" > "$state_file" 2>/dev/null || true
+    fi
+    return 0
 }
 
 # ------------------------------------------------------------

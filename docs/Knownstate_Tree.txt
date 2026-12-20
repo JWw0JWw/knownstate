@@ -7,9 +7,11 @@ Knownstate
 │       └── ci.yml
 ├── .gitignore
 ├── AGENTS.md
+├── CHANGELOG.md
 ├── GETTING_STARTED.md
 ├── Knownstate_in_txt/
 │   ├── AGENTS.txt
+│   ├── CHANGELOG.txt
 │   ├── GETTING_STARTED.txt
 │   ├── Knownstate_Tree.txt
 │   ├── PROGRESS.txt
@@ -48,7 +50,8 @@ Knownstate
 │   ├── sync_txt_mirror.txt
 │   ├── test_structure.txt
 │   ├── timer_engine.txt
-│   └── tour.txt
+│   ├── tour.txt
+│   └── whats_new.txt
 ├── LICENSE
 ├── PROGRESS.md
 ├── README.md
@@ -103,8 +106,10 @@ Knownstate
 │   │   └── storage_audit.sh
 │   ├── timers/
 │   │   └── report_timers.sh
-│   └── tour/
-│       └── tour.sh
+│   ├── tour/
+│   │   └── tour.sh
+│   └── whats_new/
+│       └── whats_new.sh
 ├── reports/
 ├── scripts/
 │   ├── install.sh
@@ -114,4 +119,4 @@ Knownstate
 └── tests/
     └── test_structure.sh
 
-30 directories, 84 files
+31 directories, 88 files
