@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Unprivileged User Installer
 # File: scripts/install.sh
-# Version: 0.8.0
+# Version: 0.8.1
 # Installs a ~/.local/bin/knownstate symlink, a sysmaint
 # compatibility alias, and best-effort bash-completion links
 # without changing shell profiles.

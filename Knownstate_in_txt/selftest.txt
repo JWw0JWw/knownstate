@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Toolkit Self-Test & Integrity Verification
 # File: modules/selftest/selftest.sh
-# Version: 0.8.0
+# Version: 0.8.1
 # Verifies syntax, catalog integrity, and findings engine logic
 # ============================================================
 
@@ -65,6 +65,8 @@ test_core_files() {
         "$KNOWNSTATE_ROOT/lib/findings_engine.py"
         "$KNOWNSTATE_ROOT/config/settings.conf"
         "$KNOWNSTATE_ROOT/config/diagnostic_catalog.json"
+        "$KNOWNSTATE_ROOT/CHANGELOG.md"
+        "$KNOWNSTATE_ROOT/modules/whats_new/whats_new.sh"
         "$KNOWNSTATE_ROOT/scripts/sync_txt_mirror.sh"
     )
 
@@ -2388,7 +2390,7 @@ test_public_release_portability() {
 
     ln -s "$KNOWNSTATE_ROOT/knownstate" "$sandbox/bin/knownstate"
     output=$(cd /tmp && HOME="$home" bash "$sandbox/bin/knownstate" --version 2>&1)
-    if [[ "$output" == "Knownstate version 0.8.0" ]]; then
+    if [[ "$output" == "Knownstate version 0.8.1" ]]; then
         record_pass "symlinked CLI resolves the real checkout from any directory"
     else
         record_fail "symlinked CLI did not resolve the real checkout: $output"
@@ -2512,7 +2514,7 @@ PY
         bash "$KNOWNSTATE_ROOT/scripts/install.sh" >/dev/null 2>&1 || status=$?
     completion=0
     version=$(HOME="$home" "$home/.local/bin/knownstate" --version 2>/dev/null || true)
-    [[ "$version" == "Knownstate version 0.8.0" ]] || completion=1
+    [[ "$version" == "Knownstate version 0.8.1" ]] || completion=1
     [[ -L "$home/.local/bin/knownstate" ]] || completion=1
     [[ -L "$home/.local/bin/sysmaint" ]] || completion=1
     [[ "$(readlink -- "$home/.local/bin/sysmaint")" == "$KNOWNSTATE_ROOT/knownstate" ]] || completion=1
@@ -2557,7 +2559,7 @@ PY
     # extracted files, and must never publish the host override file.
     # Name the extract the way GitHub actually names its release tarballs, to
     # prove the tree header does not depend on the checkout directory name.
-    local archive="$sandbox/Knownstate-0.8.0"
+    local archive="$sandbox/Knownstate-0.8.1"
     mkdir -p "$archive"
     # Only .git and live runtime state are stripped: the host override must be
     # filtered by the helper itself, otherwise this assertion proves nothing.
@@ -2711,7 +2713,7 @@ warn = next(f for f in data["findings"] if f["severity"] == "WARN")
 checks = [
     data["schema_version"] == "1.0",
     data["tool"] == "knownstate",
-    data["version"] == "0.8.0",
+    data["version"] == "0.8.1",
     data["command"] == "knownstate health",
     data["overall_status"] == "REVIEW (Warnings Detected)",
     data["counts"] == {
@@ -2924,6 +2926,195 @@ test_tour_command() {
 }
 
 # ------------------------------------------------------------
+# 26. Offline what's-new, opt-in release check & upgrade notice
+# ------------------------------------------------------------
+
+test_whats_new_and_upgrade_notice() {
+    section "26. What's New & Upgrade Notice"
+
+    local cli="$KNOWNSTATE_ROOT/knownstate"
+    local sandbox state_file mock_old mock_new output status all_status help_status
+    local bad_status extra_status quiet_status json_status doctor_status tour_status
+    local current_version expected_notice json_valid helper_out doctor_out tour_out
+
+    sandbox=$(mktemp -d "/tmp/knownstate_whats_new.XXXXXX")
+    state_file="$sandbox/.last_seen_version"
+
+    current_version=$(bash "$cli" --version 2>/dev/null | awk '{print $3}')
+    if [[ -z "$current_version" ]]; then
+        current_version="0.8.1"
+    fi
+
+    status=0
+    output=$(KNOWNSTATE_LAST_SEEN_FILE="$state_file" \
+        KNOWNSTATE_RELEASE_API_URL="http://127.0.0.1:1/unreachable" \
+        KNOWNSTATE_WHATS_NEW_MOCK_JSON="$sandbox/missing.json" \
+        bash "$cli" whats-new 2>&1) || status=$?
+    if (( status == 0 )) \
+        && [[ "$output" == *"## v0.8.1"* ]] \
+        && [[ "$output" == *"Beginner walkthrough"* ]] \
+        && [[ "$output" == *"Interactive onboarding tour"* ]] \
+        && [[ "$output" == *"Plain-English explanations"* ]] \
+        && [[ "$output" == *"What's new command"* ]] \
+        && [[ "$output" == *"One-time upgrade notice"* ]] \
+        && [[ "$output" == *"Help and support footer"* ]] \
+        && [[ "$output" == *"knownstate whats-new"* ]] \
+        && [[ "$output" == *"&& git pull"* ]] \
+        && [[ "$output" != *"## v0.8.0"* ]] \
+        && [[ "$output" != *"Updated to Knownstate"* ]] \
+        && [[ -f "$state_file" ]] \
+        && [[ "$(cat "$state_file")" == "$current_version" ]]; then
+        record_pass "whats-new default prints the latest release notes offline and silences first-run state"
+    else
+        record_fail "whats-new default output, offline behavior, or first-run state failed (exit $status)"
+    fi
+
+    all_status=0
+    output=$(KNOWNSTATE_LAST_SEEN_FILE="$state_file" \
+        KNOWNSTATE_RELEASE_API_URL="http://127.0.0.1:1/unreachable" \
+        KNOWNSTATE_WHATS_NEW_MOCK_JSON="$sandbox/missing.json" \
+        bash "$cli" whats-new --all 2>&1) || all_status=$?
+    if (( all_status == 0 )) \
+        && [[ "$output" == *"## v0.8.1"* ]] \
+        && [[ "$output" == *"## v0.8.0"* ]] \
+        && [[ "$output" == *"## v0.7.0"* ]]; then
+        record_pass "whats-new --all prints the full changelog offline"
+    else
+        record_fail "whats-new --all output is incomplete or used the network (exit $all_status)"
+    fi
+
+    help_status=0
+    output=$(KNOWNSTATE_LAST_SEEN_FILE="$state_file" bash "$cli" whats-new --help 2>&1) || help_status=$?
+    if (( help_status == 0 )) && [[ "$output" == *"KNOWNSTATE WHAT'S NEW"* ]]; then
+        record_pass "whats-new --help prints usage and exits 0"
+    else
+        record_fail "whats-new --help did not exit 0 with usage"
+    fi
+
+    bad_status=0
+    bash "$cli" whats-new --bogus >/dev/null 2>&1 || bad_status=$?
+    extra_status=0
+    bash "$cli" whats-new --all --check >/dev/null 2>&1 || extra_status=$?
+    if (( bad_status == 2 )) && (( extra_status == 2 )); then
+        record_pass "whats-new rejects unknown flags and extra arguments with exit 2"
+    else
+        record_fail "whats-new invalid usage did not exit 2 (bogus=$bad_status extra=$extra_status)"
+    fi
+
+    mock_old="$sandbox/uptodate.json"
+    mock_new="$sandbox/newer.json"
+    printf '{"tag_name":"v%s"}\n' "$current_version" > "$mock_old"
+    printf '{"tag_name":"v9.9.9","html_url":"https://github.com/JWw0JWw/knownstate/releases/tag/v9.9.9"}\n' > "$mock_new"
+
+    status=0
+    output=$(KNOWNSTATE_LAST_SEEN_FILE="$state_file" \
+        KNOWNSTATE_WHATS_NEW_MOCK_JSON="$mock_old" \
+        bash "$cli" whats-new --check 2>&1) || status=$?
+    if (( status == 0 )) && [[ "$output" == *"Knownstate is up to date (v${current_version})"* ]]; then
+        record_pass "whats-new --check reports up to date from mock release JSON"
+    else
+        record_fail "whats-new --check up-to-date result failed (exit $status)"
+    fi
+
+    status=0
+    output=$(KNOWNSTATE_LAST_SEEN_FILE="$state_file" \
+        KNOWNSTATE_WHATS_NEW_MOCK_JSON="$mock_new" \
+        bash "$cli" whats-new --check 2>&1) || status=$?
+    if (( status == 0 )) \
+        && [[ "$output" == *"A newer release is available: v9.9.9 (you have v${current_version})"* ]] \
+        && [[ "$output" == *"https://github.com/JWw0JWw/knownstate/releases/tag/v9.9.9"* ]]; then
+        record_pass "whats-new --check reports a newer release from mock release JSON"
+    else
+        record_fail "whats-new --check newer-release result failed (exit $status)"
+    fi
+
+    source "$KNOWNSTATE_ROOT/scripts/knownstate-completion.bash"
+    COMP_WORDS=(knownstate whats-new "")
+    COMP_CWORD=2
+    _knownstate
+    if [[ " ${COMPREPLY[*]} " == *" --all "* ]] \
+        && [[ " ${COMPREPLY[*]} " == *" --check "* ]] \
+        && [[ " ${COMPREPLY[*]} " == *" help "* ]]; then
+        record_pass "tab completion lists whats-new options without side effects"
+    else
+        record_fail "tab completion did not list whats-new options"
+    fi
+
+    printf '0.7.0\n' > "$state_file"
+    status=0
+    output=$(KNOWNSTATE_LAST_SEEN_FILE="$state_file" bash "$cli" whats-new --all 2>&1) || status=$?
+    expected_notice="[INFO] Updated to Knownstate v${current_version} — run 'knownstate whats-new' to see what was added."
+    if (( status == 0 )) && [[ "$output" == *"$expected_notice"* ]] \
+        && [[ "$(cat "$state_file")" == "$current_version" ]]; then
+        record_pass "upgrade notice prints once after a version change and updates the state file"
+    else
+        record_fail "upgrade notice or state update failed (exit $status)"
+    fi
+
+    status=0
+    output=$(KNOWNSTATE_LAST_SEEN_FILE="$state_file" bash "$cli" whats-new --all 2>&1) || status=$?
+    if (( status == 0 )) && [[ "$output" != *"Updated to Knownstate"* ]]; then
+        record_pass "upgrade notice stays silent on later runs"
+    else
+        record_fail "upgrade notice repeated after the state file was updated"
+    fi
+
+    printf '0.7.0\n' > "$state_file"
+    json_status=0
+    output=$(KNOWNSTATE_LAST_SEEN_FILE="$state_file" \
+        KNOWNSTATE_REPORTS_DIR="$sandbox/reports" \
+        KNOWNSTATE_NOTIFY_STATE_DIR="$sandbox/notify" \
+        bash "$cli" health --json 2>/dev/null) || json_status=$?
+    json_valid=0
+    if [[ "$output" == *"Updated to Knownstate"* ]]; then
+        json_valid=2
+    elif printf '%s' "$output" | python3 -m json.tool >/dev/null 2>&1; then
+        json_valid=1
+    fi
+    if (( json_status == 0 )) && (( json_valid == 1 )) \
+        && [[ "$(cat "$state_file")" == "0.7.0" ]]; then
+        record_pass "upgrade notice never pollutes --json output or updates its state"
+    else
+        record_fail "upgrade notice polluted --json output or state (exit $json_status)"
+    fi
+
+    printf '0.7.0\n' > "$state_file"
+    quiet_status=0
+    output=$(KNOWNSTATE_LAST_SEEN_FILE="$state_file" \
+        KNOWNSTATE_REPORTS_DIR="$sandbox/reports" \
+        KNOWNSTATE_NOTIFY_STATE_DIR="$sandbox/notify" \
+        bash "$cli" health --quiet 2>&1) || quiet_status=$?
+    if (( quiet_status == 0 )) \
+        && [[ "$output" != *"Updated to Knownstate"* ]] \
+        && [[ "$(cat "$state_file")" == "0.7.0" ]]; then
+        record_pass "upgrade notice never pollutes --quiet output or updates its state"
+    else
+        record_fail "upgrade notice polluted --quiet output or state (exit $quiet_status)"
+    fi
+
+    helper_out=$(
+        KNOWNSTATE_VERSION="$current_version" \
+        KNOWNSTATE_LAST_SEEN_FILE="$state_file" \
+            bash -c 'source "$1/lib/common.sh"; knownstate_maybe_show_upgrade_notice selftest' \
+            _ "$KNOWNSTATE_ROOT" 2>&1
+    )
+    doctor_status=0
+    doctor_out=$(KNOWNSTATE_LAST_SEEN_FILE="$state_file" bash "$cli" doctor 2>&1) || doctor_status=$?
+    tour_status=0
+    tour_out=$(KNOWNSTATE_LAST_SEEN_FILE="$state_file" bash "$cli" tour --step 1 2>&1) || tour_status=$?
+    if [[ -z "$helper_out" ]] \
+        && [[ "$doctor_out" != *"Updated to Knownstate"* ]] \
+        && [[ "$tour_out" != *"Updated to Knownstate"* ]] \
+        && [[ "$(cat "$state_file")" == "0.7.0" ]]; then
+        record_pass "upgrade notice skips doctor, tour, and selftest"
+    else
+        record_fail "upgrade notice appeared during doctor/tour/selftest (doctor=$doctor_status tour=$tour_status)"
+    fi
+
+    rm -rf -- "$sandbox"
+}
+
+# ------------------------------------------------------------
 # Main execution
 # ------------------------------------------------------------
 
@@ -2953,6 +3144,7 @@ test_public_release_portability
 test_doctor_command
 test_json_output
 test_tour_command
+test_whats_new_and_upgrade_notice
 
 section "Self-Test Summary"
 info "Checks Passed : $PASS_COUNT"

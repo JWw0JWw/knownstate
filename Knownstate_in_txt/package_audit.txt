@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Package Inventory & Database Audit Module
 # File: modules/packages/package_audit.sh
-# Version: 0.8.0
+# Version: 0.8.1
 # Read-only package manager health and inventory audit
 # ============================================================
 

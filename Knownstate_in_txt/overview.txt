@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Master System Overview Report
 # File: modules/overview/overview.sh
-# Version: 0.8.0
+# Version: 0.8.1
 # Runs all read-only audits and builds a unified findings report
 # ============================================================
 

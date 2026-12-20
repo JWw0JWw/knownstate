@@ -7,7 +7,8 @@
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(Bash%20%2B%20Python%203)-success)](#requirements)
 
 Lightweight, read-first Linux health auditing, baseline drift detection, and
-guarded remediation. Version **0.8.0**.
+guarded remediation. Version **0.8.1** (in development).
+Current public release: **v0.8.0**.
 
 > Renamed from `sysmaint`. The old command name still works as an alias and will be removed at v1.0.
 
@@ -125,8 +126,9 @@ compatibility alias that points at `knownstate`. The alias remains until v1.0.
 ## Quickstart
 
 ```bash
-knownstate tour                 # guided read-only onboarding walkthrough
-knownstate doctor               # first-run setup & readiness check
+knownstate tour                  # guided read-only onboarding walkthrough
+knownstate doctor                # first-run setup & readiness check
+knownstate whats-new             # release notes offline (--all, --check)
 knownstate overview              # all read-only audits, compact digest
 knownstate health --json         # one machine-readable JSON document on stdout
 knownstate overview --full       # stream the complete saved report
@@ -197,6 +199,36 @@ The last block prints `Ready`, `Optional missing`, and `Action needed` counts. I
 exits `0` when the core runtime is usable, `1` when Python 3, catalog validation,
 or a runtime directory fails, and `2` for invalid usage. No check modifies system
 state or prompts for `sudo`.
+
+## What's new and updating
+
+Read the latest release notes without using the network:
+
+```bash
+knownstate whats-new
+knownstate whats-new --all
+```
+
+`knownstate whats-new` prints the newest section of [`CHANGELOG.md`](CHANGELOG.md)
+plus a one-line update reminder; `--all` prints the full changelog. Both work
+offline. After `git pull` updates an existing checkout, the next normal command
+prints one `[INFO]` reminder to run `knownstate whats-new`. The reminder is
+skipped for `--json`, `--quiet`, `doctor`, `tour`, `selftest`, and help/version
+output.
+
+To update an existing checkout:
+
+```bash
+cd knownstate
+git pull
+```
+
+Run `knownstate whats-new --check` when you want to ask GitHub once whether a
+newer release exists. This is the only network request, and it has a 3-second
+timeout; Knownstate never checks in the background. To receive release
+announcements, open the
+[GitHub Releases page](https://github.com/JWw0JWw/knownstate/releases) and use
+GitHub's **Watch → Custom → Releases** option.
 
 ## Sample Output
 
@@ -316,7 +348,8 @@ interactive Level 2 action that previews each group and keeps one verified copy.
 
 `doctor` is not a report module: it is a read-only setup check that saves no
 report and exits `0`/`1`/`2`. `tour` is also not a report module: it is the
-interactive, read-only onboarding walkthrough.
+interactive, read-only onboarding walkthrough. `whats-new` is a read-only
+release-notes viewer that works offline and contacts GitHub only with `--check`.
 
 ## Exit codes and severity
 
@@ -479,6 +512,11 @@ the helper then enumerates the extracted files, and the test suites report
 - **[GETTING_STARTED.md](GETTING_STARTED.md)** is a plain-English walkthrough
   for newer Ubuntu/Debian and GitHub users: what Knownstate does, why it is
   safe, how to install it, and the first four commands to run.
+- **[CHANGELOG.md](CHANGELOG.md)** lists user-facing changes in each release.
+  Read it in the terminal with `knownstate whats-new` or `--all`.
+- **Releases:** watch or browse
+  [GitHub Releases](https://github.com/JWw0JWw/knownstate/releases) for new
+  versions.
 - **Questions, ideas, and distro quirks:** open a thread in
   [GitHub Discussions](https://github.com/JWw0JWw/knownstate/discussions).
 - **Bugs and feature requests:** open an

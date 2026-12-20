@@ -174,6 +174,39 @@ knownstate timer disable overview
 If you do not want scheduled reports, skip this step. Knownstate never enables
 a timer on its own. Do not run `knownstate timer` with `sudo`.
 
+## See What's New & Update Knownstate
+
+You can read the release notes offline at any time:
+
+```bash
+knownstate whats-new
+knownstate whats-new --all
+```
+
+The first command shows the newest release notes and how to update an existing
+checkout. Add `--all` to see the full `CHANGELOG.md`. After a `git pull`
+updates Knownstate, the next normal command prints one short `[INFO]` reminder
+to run `knownstate whats-new`.
+
+To update an existing checkout:
+
+```bash
+cd knownstate
+git pull
+```
+
+Knownstate never checks the internet on its own. When you want to check whether
+a newer release exists, run:
+
+```bash
+knownstate whats-new --check
+```
+
+This makes one request to GitHub with a 3-second timeout. If you want release
+announcements, open the
+[GitHub Releases page](https://github.com/JWw0JWw/knownstate/releases) and
+choose **Watch → Custom → Releases** on GitHub.
+
 ## How to Verify It's Safe & Ask Questions
 
 You do not have to take safety on trust:

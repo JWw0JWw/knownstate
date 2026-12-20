@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Read-Only Onboarding Tour
 # File: modules/tour/tour.sh
-# Version: 0.8.0
+# Version: 0.8.1
 # Interactive, strictly read-only onboarding walkthrough.
 # Never modifies system state, never prompts for sudo, and keeps
 # demo report/notification output in a temporary directory.
