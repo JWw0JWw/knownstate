@@ -3115,6 +3115,111 @@ test_whats_new_and_upgrade_notice() {
 }
 
 # ------------------------------------------------------------
+# 27. User-unit diagnostic commands
+# ------------------------------------------------------------
+
+test_user_unit_diagnostics() {
+    section "27. User-Unit Diagnostic Commands"
+
+    local engine="$KNOWNSTATE_FINDINGS_ENGINE"
+    local catalog="$KNOWNSTATE_CATALOG_FILE"
+    local health="$KNOWNSTATE_ROOT/modules/health/health_check.sh"
+    local sandbox fakebin findings sys_out usr_out rendered status
+    local sys_line usr_line sys_ok usr_ok
+
+    sys_out=$(python3 "$engine" render-investigate KNOWNSTATE_SERVICE_FAILURE \
+        UNIT=demo.service 2>&1 || true)
+    sys_ok=1
+    printf '%s\n' "$sys_out" | grep -qxF "  1. systemctl --failed --no-pager" || sys_ok=0
+    printf '%s\n' "$sys_out" | grep -qxF "  2. systemctl --user --failed --no-pager" || sys_ok=0
+    printf '%s\n' "$sys_out" | grep -qxF "  3. systemctl status demo.service --no-pager -l" || sys_ok=0
+    printf '%s\n' "$sys_out" | grep -qxF "  4. journalctl -u demo.service -n 50 --no-pager" || sys_ok=0
+    [[ "$sys_out" == *"  Command  : systemctl restart demo.service"* ]] || sys_ok=0
+    [[ "$sys_out" == *"  Dry-run  : systemctl status demo.service --no-pager -l"* ]] || sys_ok=0
+    [[ "$sys_out" == *"  Verify   : systemctl is-active demo.service"* ]] || sys_ok=0
+    [[ "$sys_out" != *"journalctl -u --user"* ]] || sys_ok=0
+    [[ "$sys_out" != *"{SCOPE_FLAG}"* ]] || sys_ok=0
+
+    if (( sys_ok == 1 )); then
+        record_pass "system-unit diagnostics render valid systemctl, journalctl, and restart commands"
+    else
+        record_fail "system-unit diagnostics rendered invalid or incomplete commands"
+    fi
+
+    usr_out=$(python3 "$engine" render-investigate KNOWNSTATE_SERVICE_FAILURE \
+        UNIT=demo.service SCOPE_FLAG=--user 2>&1 || true)
+    usr_ok=1
+    printf '%s\n' "$usr_out" | grep -qxF "  1. systemctl --failed --no-pager" || usr_ok=0
+    printf '%s\n' "$usr_out" | grep -qxF "  2. systemctl --user --failed --no-pager" || usr_ok=0
+    printf '%s\n' "$usr_out" | grep -qxF "  3. systemctl --user status demo.service --no-pager -l" || usr_ok=0
+    printf '%s\n' "$usr_out" | grep -qxF "  4. journalctl --user -u demo.service -n 50 --no-pager" || usr_ok=0
+    [[ "$usr_out" == *"  Command  : systemctl --user restart demo.service"* ]] || usr_ok=0
+    [[ "$usr_out" == *"  Dry-run  : systemctl --user status demo.service --no-pager -l"* ]] || usr_ok=0
+    [[ "$usr_out" == *"  Verify   : systemctl --user is-active demo.service"* ]] || usr_ok=0
+    [[ "$usr_out" != *"journalctl -u --user"* ]] || usr_ok=0
+    [[ "$usr_out" != *"{SCOPE_FLAG}"* ]] || usr_ok=0
+
+    if (( usr_ok == 1 )); then
+        record_pass "user-unit diagnostics render valid --user systemctl, journalctl, and restart commands"
+    else
+        record_fail "user-unit diagnostics rendered invalid or incomplete commands"
+    fi
+
+    sandbox=$(mktemp -d "/tmp/knownstate_user_units.XXXXXX")
+    fakebin="$sandbox/bin"
+    findings="$sandbox/findings.tsv"
+    mkdir -p "$fakebin"
+    cat > "$fakebin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" --failed "* && " $* " == *" --user "* ]]; then
+    printf 'user-demo.service loaded failed failed User demo\n'
+elif [[ " $* " == *" --failed "* ]]; then
+    printf 'sys-demo.service loaded failed failed System demo\n'
+fi
+EOF
+    chmod +x "$fakebin/systemctl"
+    : > "$findings"
+
+    status=0
+    PATH="$fakebin:$PATH" \
+    KNOWNSTATE_OVERVIEW_MODE=1 \
+    KNOWNSTATE_SHARED_FINDINGS_FILE="$findings" \
+        bash "$health" >"$sandbox/health.out" 2>&1 || status=$?
+
+    sys_line=$(grep -F $'\tKNOWNSTATE_SERVICE_FAILURE\t' "$findings" \
+        | grep -F 'Systemd unit failed: sys-demo.service' || true)
+    usr_line=$(grep -F $'\tKNOWNSTATE_SERVICE_FAILURE\t' "$findings" \
+        | grep -F 'User systemd unit failed: user-demo.service' || true)
+
+    if (( status == 0 )) \
+        && [[ -n "$sys_line" && "$sys_line" == *$'\tUNIT=sys-demo.service'* ]] \
+        && [[ "$sys_line" != *"SCOPE_FLAG"* ]] \
+        && [[ -n "$usr_line" && "$usr_line" == *$'\tUNIT=user-demo.service;SCOPE_FLAG=--user'* ]]; then
+        record_pass "health records bare system units and --user scope for user units"
+    else
+        record_fail "health recorded wrong service-failure context (exit $status)"
+    fi
+
+    rendered=$(python3 "$engine" render-module "$findings" "$catalog" 2>&1 || true)
+    if [[ "$rendered" == *"systemctl status sys-demo.service --no-pager -l"* ]] \
+        && [[ "$rendered" == *"journalctl -u sys-demo.service -n 50 --no-pager"* ]] \
+        && [[ "$rendered" == *"systemctl restart sys-demo.service"* ]] \
+        && [[ "$rendered" == *"systemctl --user status user-demo.service --no-pager -l"* ]] \
+        && [[ "$rendered" == *"journalctl --user -u user-demo.service -n 50 --no-pager"* ]] \
+        && [[ "$rendered" == *"systemctl --user restart user-demo.service"* ]] \
+        && [[ "$rendered" == *"systemctl --failed --no-pager"* ]] \
+        && [[ "$rendered" == *"systemctl --user --failed --no-pager"* ]] \
+        && [[ "$rendered" != *"journalctl -u --user"* ]] \
+        && [[ "$rendered" != *"{SCOPE_FLAG}"* ]]; then
+        record_pass "health service failures render valid commands for system and user units"
+    else
+        record_fail "health service failures rendered invalid or incomplete diagnostic commands"
+    fi
+
+    rm -rf -- "$sandbox"
+}
+
+# ------------------------------------------------------------
 # Main execution
 # ------------------------------------------------------------
 
@@ -3145,6 +3250,7 @@ test_doctor_command
 test_json_output
 test_tour_command
 test_whats_new_and_upgrade_notice
+test_user_unit_diagnostics
 
 section "Self-Test Summary"
 info "Checks Passed : $PASS_COUNT"
