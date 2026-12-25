@@ -15,19 +15,8 @@ KNOWNSTATE_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 
 source "$KNOWNSTATE_ROOT/lib/common.sh"
 
-KNOWNSTATE_CONFIG="$KNOWNSTATE_ROOT/config/settings.conf"
+KNOWNSTATE_CONFIG="${KNOWNSTATE_SETTINGS_FILE:-$KNOWNSTATE_ROOT/config/settings.conf}"
 knownstate_source_settings "$KNOWNSTATE_CONFIG"
-
-# Tests source this module to exercise helpers without a full audit run.
-if [[ -n "${KNOWNSTATE_NETWORK_NO_AUTORUN:-}" ]]; then
-    return 0 2>/dev/null || exit 0
-fi
-
-knownstate_parse_report_args "network" \
-    "knownstate network [--json|--full|--quiet] [--notify]" "" "$@"
-
-# Start findings only after flags validate so invalid usage leaks nothing.
-init_findings "network"
 
 # ------------------------------------------------------------
 # Interface overview & default gateway route
@@ -62,17 +51,26 @@ check_gateway_and_interfaces() {
 # DNS resolver health
 # ------------------------------------------------------------
 
+dns_lookup_ok() {
+    if command_exists timeout; then
+        timeout 5 getent hosts ubuntu.com >/dev/null 2>&1
+    else
+        getent hosts ubuntu.com >/dev/null 2>&1
+    fi
+}
+
 check_dns_resolution() {
     section "DNS Resolver Configuration & Lookup"
 
+    local resolv_conf="${KNOWNSTATE_RESOLV_CONF:-/etc/resolv.conf}"
     local has_nameserver=0
-    if [[ -r /etc/resolv.conf ]] && grep -Eq '^[[:space:]]*nameserver[[:space:]]+' /etc/resolv.conf; then
+    if [[ -r "$resolv_conf" ]] && grep -Eq '^[[:space:]]*nameserver[[:space:]]+' "$resolv_conf"; then
         has_nameserver=1
     fi
 
     local dns_ok=0
     if (( has_nameserver == 1 )) && command_exists getent; then
-        if getent hosts ubuntu.com >/dev/null 2>&1; then
+        if dns_lookup_ok; then
             dns_ok=1
         fi
     fi
@@ -85,7 +83,7 @@ check_dns_resolution() {
         warning "DNS resolver missing nameservers or failed lookup test."
         record_finding "WARN" "KNOWNSTATE_NET_DNS_FAILED" \
             "DNS resolver configuration missing or hostname lookup failed" \
-            "Checked /etc/resolv.conf and getent hosts ubuntu.com" ""
+            "Checked $resolv_conf and getent hosts ubuntu.com (timeout 5s)" ""
     fi
 }
 
@@ -152,6 +150,36 @@ port_is_allowed() {
     done <<< "$list"
 
     return 1
+}
+
+check_listener_drift() {
+    local sockets="$1"
+    section "External Listener Drift"
+
+    if ! command_exists python3; then
+        info "python3 unavailable; skipping listener drift check."
+        return
+    fi
+    if [[ -z "$sockets" ]]; then
+        return
+    fi
+
+    local drift_output="" status=0
+    drift_output=$(printf '%s\n' "$sockets" |
+        python3 "$KNOWNSTATE_ROOT/lib/drift_engine.py" network-drift --stdin 2>/dev/null) || status=$?
+    if (( status != 0 )); then
+        warning "Network listener drift baseline engine failed."
+        return
+    fi
+    if [[ -z "$drift_output" ]]; then
+        return
+    fi
+
+    local sev fid message evidence
+    while IFS=$'\t' read -r sev fid message evidence; do
+        [[ -z "$sev" ]] && continue
+        record_finding "$sev" "$fid" "$message" "$evidence" ""
+    done <<< "$drift_output"
 }
 
 check_listening_exposure() {
@@ -231,6 +259,8 @@ check_listening_exposure() {
                 "ss -tulnp listed ${entry}" ""
         done
     fi
+
+    check_listener_drift "$sockets"
 }
 
 # ------------------------------------------------------------
@@ -244,6 +274,17 @@ run_network_audit() {
     check_interface_errors
     check_listening_exposure
 }
+
+# Tests source this module to exercise helpers without a full audit run.
+if [[ -n "${KNOWNSTATE_NETWORK_NO_AUTORUN:-}" ]]; then
+    return 0 2>/dev/null || exit 0
+fi
+
+knownstate_parse_report_args "network" \
+    "knownstate network [--json|--full|--quiet] [--notify]" "" "$@"
+
+# Start findings only after flags validate so invalid usage leaks nothing.
+init_findings "network"
 
 knownstate_finish_report_module "network" "KNOWNSTATE NETWORK AUDIT" \
     run_network_audit "knownstate network --full"

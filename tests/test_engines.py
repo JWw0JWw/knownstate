@@ -9,6 +9,8 @@
 # ============================================================
 
 import contextlib
+import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -1497,6 +1499,151 @@ class BaselineDriftTests(EngineTestCase):
                 "PASS\tKNOWNSTATE_SECURITY_CONFIG_OK", restored_output
             )
 
+    def test_get_dir_mb_uses_du_and_falls_back(self):
+        journal = self.tmp / "journal"
+        journal.mkdir()
+        (journal / "big.log").write_bytes(b"x" * (2 * 1024 * 1024))
+
+        with mock.patch.object(
+            baseline_engine.shutil, "which", return_value="/usr/bin/du"
+        ), mock.patch.object(
+            baseline_engine, "run_cmd", return_value="42\t/var/log/journal"
+        ) as run_cmd:
+            self.assertEqual(baseline_engine.get_dir_mb(str(journal)), 42)
+            run_cmd.assert_called_once_with(["du", "-sm", str(journal)])
+
+        with mock.patch.object(
+            baseline_engine.shutil, "which", return_value=None
+        ):
+            self.assertEqual(baseline_engine.get_dir_mb(str(journal)), 2)
+        self.assertEqual(baseline_engine.get_dir_mb(str(self.tmp / "missing")), 0)
+
+    def test_failed_units_share_system_and_user_parsing(self):
+        with mock.patch.object(
+            baseline_engine.shutil, "which", return_value="/bin/systemctl"
+        ), mock.patch.object(
+            baseline_engine,
+            "run_cmd",
+            side_effect=[
+                "foo.service loaded failed\nbar.service loaded failed\n",
+                "user-job.service loaded failed\n",
+            ],
+        ) as run_cmd:
+            self.assertEqual(
+                baseline_engine.collect_failed_units(),
+                ["bar.service", "foo.service", "user:user-job.service"],
+            )
+            self.assertEqual(
+                run_cmd.call_args_list[0].args[0],
+                ["systemctl", "--failed", "--no-legend", "--plain"],
+            )
+            self.assertEqual(
+                run_cmd.call_args_list[1].args[0],
+                [
+                    "systemctl",
+                    "--user",
+                    "--failed",
+                    "--no-legend",
+                    "--plain",
+                ],
+            )
+
+    def test_network_listener_drift_baseline_and_new_listener(self):
+        base = "\n".join(
+            [
+                'tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))',
+                'udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:* users:(("resolved",pid=2,fd=4))',
+                'tcp LISTEN 0 4096 [::]:8080 [::]:* users:(("nginx",pid=3,fd=5))',
+                'tcp LISTEN 0 4096 [fe80::1%eth0]:5353 [::]:* users:(("avahi",pid=4,fd=6))',
+                'tcp LISTEN 0 4096 [::ffff:127.0.0.1]:2222 [::]:* users:(("local",pid=5,fd=7))',
+            ]
+        )
+        first = drift_engine.analyze_network_listeners(base)
+        self.assertIn("KNOWNSTATE_NET_LISTENERS_BASELINE", first)
+        baseline = self.tmp / "snapshots" / "network_baseline.json"
+        payload = json.loads(baseline.read_text(encoding="utf-8"))
+        self.assertIn("tcp/22 0.0.0.0 [sshd]", payload["listeners"])
+        self.assertIn("tcp/8080 :: [nginx]", payload["listeners"])
+        self.assertIn("tcp/5353 fe80::1 [avahi]", payload["listeners"])
+        self.assertNotIn("udp/53", first)
+        self.assertNotIn("tcp/2222", first)
+
+        added = base + '\ntcp LISTEN 0 4096 0.0.0.0:9999 0.0.0.0:* users:(("nc",pid=7,fd=8))'
+        second = drift_engine.analyze_network_listeners(added)
+        self.assertIn("NOTICE\tKNOWNSTATE_NET_NEW_LISTENER", second)
+        self.assertIn("tcp/9999 0.0.0.0 [nc]", second)
+
+        third = drift_engine.analyze_network_listeners(added)
+        self.assertIn("PASS\tKNOWNSTATE_NET_LISTENERS_OK", third)
+        self.assertNotIn("KNOWNSTATE_NET_NEW_LISTENER", third)
+
+    def test_autostart_and_user_timers_are_collected_and_drifted(self):
+        home = self.tmp / "home"
+        autostart = home / ".config" / "autostart"
+        user_units = home / ".config" / "systemd" / "user"
+        autostart.mkdir(parents=True)
+        user_units.mkdir(parents=True)
+        desktop = autostart / "helper.desktop"
+        desktop.write_text("[Desktop Entry]\nExec=helper\n", encoding="utf-8")
+        (user_units / "demo.timer").write_text("[Unit]\n", encoding="utf-8")
+
+        with mock.patch.dict(os.environ, {"HOME": str(home)}), mock.patch.object(
+            drift_engine.shutil, "which", return_value=None
+        ):
+            self.assertEqual(
+                drift_engine.collect_autostart(),
+                {
+                    "helper.desktop": hashlib.sha256(
+                        desktop.read_bytes()
+                    ).hexdigest()[:16]
+                },
+            )
+            self.assertEqual(drift_engine.collect_user_timers(), ["demo.timer"])
+
+        with mock.patch.dict(os.environ, {"HOME": str(home)}), mock.patch.object(
+            drift_engine.shutil, "which", return_value="/bin/systemctl"
+        ), mock.patch.object(
+            drift_engine,
+            "run_cmd",
+            return_value="0 0 0 0 list-timer.timer list-timer.service",
+        ):
+            self.assertEqual(
+                drift_engine.collect_user_timers(),
+                ["demo.timer", "list-timer.timer"],
+            )
+
+        first = {
+            "timestamp": "2026-01-01 00:00:00",
+            "deb": {},
+            "snap": {},
+            "enabled_units": [],
+            "cron": {},
+            "autostart": {"helper.desktop": "oldhash"},
+            "user_timers": ["demo.timer"],
+        }
+        second = {
+            "timestamp": "2026-01-02 00:00:00",
+            "deb": {},
+            "snap": {},
+            "enabled_units": [],
+            "cron": {},
+            "autostart": {"helper.desktop": "newhash", "new.desktop": "hash"},
+            "user_timers": ["demo.timer", "new.timer"],
+        }
+        with mock.patch.object(
+            drift_engine, "collect_state", side_effect=[first, second]
+        ):
+            capture(drift_engine.analyze_drift, None, update_baseline=True)
+            changed_output, _stdout, _stderr = capture(
+                drift_engine.analyze_drift, None, update_baseline=True
+            )
+        self.assertIn(
+            "[Autostart Updated] helper.desktop: oldhash -> newhash",
+            changed_output,
+        )
+        self.assertIn("[Autostart Added] new.desktop (hash)", changed_output)
+        self.assertIn("[User Timers Added] new.timer", changed_output)
+
     def test_atomic_writes_under_snapshot_dir(self):
         snapshot_dir = self.tmp / "snapshots"
         self.assertEqual(
@@ -1555,6 +1702,59 @@ class BaselineDriftTests(EngineTestCase):
             sorted(path.name for path in drift_path.parent.iterdir()),
             ["baseline_history.json", "software_baseline.json"],
         )
+
+
+class DuplicateScanTests(EngineTestCase):
+    def load_scanner(self):
+        path = ROOT / "modules" / "storage" / "duplicate_scan.py"
+        spec = importlib.util.spec_from_file_location("duplicate_scan", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_prefix_hash_filters_before_full_sha256(self):
+        scanner = self.load_scanner()
+        self.assertEqual(scanner.PREFIX_HASH_SIZE, 4096)
+
+        scan_dir = self.tmp / "scan"
+        scan_dir.mkdir()
+        size = scanner.PREFIX_HASH_SIZE + 8
+        shared_a = b"A" * scanner.PREFIX_HASH_SIZE + b"tail-one"
+        shared_b = b"B" * scanner.PREFIX_HASH_SIZE + b"tail-two"
+        tail_one = b"D" * scanner.PREFIX_HASH_SIZE + b"tail-one"
+        tail_two = b"D" * scanner.PREFIX_HASH_SIZE + b"tail-two"
+        (scan_dir / "same-a.bin").write_bytes(shared_a)
+        (scan_dir / "same-b.bin").write_bytes(shared_a)
+        (scan_dir / "prefix-a.bin").write_bytes(shared_b)
+        (scan_dir / "prefix-b.bin").write_bytes(
+            b"C" * scanner.PREFIX_HASH_SIZE + b"tail-two"
+        )
+        (scan_dir / "tail-a.bin").write_bytes(tail_one)
+        (scan_dir / "tail-b.bin").write_bytes(tail_two)
+        self.assertEqual(scanner.calculate_prefix_sha256(scan_dir / "same-a.bin"), hashlib.sha256(shared_a[:4096]).hexdigest())
+
+        files_by_size, scanned, skipped = scanner.discover_files(scan_dir, 0)
+        self.assertEqual(scanned, 6)
+        self.assertEqual(skipped, 0)
+        self.assertEqual(len(files_by_size[size]), 6)
+
+        with mock.patch.object(
+            scanner, "calculate_sha256", wraps=scanner.calculate_sha256
+        ) as full_hash:
+            groups, candidates, hashed, hash_skips = scanner.identify_duplicates(
+                files_by_size
+            )
+
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(
+            sorted(path.name for path in groups[0]["files"]),
+            ["same-a.bin", "same-b.bin"],
+        )
+        self.assertEqual(groups[0]["sha256"], hashlib.sha256(shared_a).hexdigest())
+        self.assertEqual(candidates, 6)
+        self.assertEqual(hashed, 4)
+        self.assertEqual(full_hash.call_count, 4)
+        self.assertEqual(hash_skips, 0)
 
 
 class BundleEngineTests(EngineTestCase):

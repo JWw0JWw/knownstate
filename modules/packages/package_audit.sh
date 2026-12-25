@@ -15,19 +15,37 @@ KNOWNSTATE_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 
 source "$KNOWNSTATE_ROOT/lib/common.sh"
 
-KNOWNSTATE_CONFIG="$KNOWNSTATE_ROOT/config/settings.conf"
+KNOWNSTATE_CONFIG="${KNOWNSTATE_SETTINGS_FILE:-$KNOWNSTATE_ROOT/config/settings.conf}"
 knownstate_source_settings "$KNOWNSTATE_CONFIG"
 
-# Tests source this module to exercise helpers without a full audit run.
-if [[ -n "${KNOWNSTATE_PACKAGES_NO_AUTORUN:-}" ]]; then
-    return 0 2>/dev/null || exit 0
-fi
+# Shared dpkg-query cache: populated once per module run and reused for
+# both database-state checks and installed package counting.
+DPKG_QUERY_OUTPUT=""
+DPKG_QUERY_LOADED=0
 
-knownstate_parse_report_args "package" \
-    "knownstate packages [--json|--full|--quiet] [--notify]" "" "$@"
+load_dpkg_status() {
+    if (( DPKG_QUERY_LOADED == 1 )); then
+        return 0
+    fi
+    DPKG_QUERY_LOADED=1
+    if command_exists dpkg-query; then
+        DPKG_QUERY_OUTPUT=$(dpkg-query -f '${Status}\t${Package}\n' -W 2>/dev/null || true)
+    fi
+}
 
-# Start findings only after flags validate so invalid usage leaks nothing.
-init_findings "packages"
+broken_dpkg_records() {
+    load_dpkg_status
+    [[ -n "$DPKG_QUERY_OUTPUT" ]] || return 0
+    printf '%s\n' "$DPKG_QUERY_OUTPUT" |
+        awk -F'\t' '$1 != "install ok installed" && $1 != "deinstall ok config-files" {print $0}'
+}
+
+count_installed_deb_packages() {
+    load_dpkg_status
+    [[ -n "$DPKG_QUERY_OUTPUT" ]] || { printf '0\n'; return 0; }
+    printf '%s\n' "$DPKG_QUERY_OUTPUT" |
+        awk -F'\t' '$1 == "install ok installed" {count++} END {print count + 0}'
+}
 
 # ------------------------------------------------------------
 # Package database integrity (read-only, no root lock needed)
@@ -52,8 +70,7 @@ check_package_database() {
         db_ok=0
     fi
 
-        broken_pkgs=$(dpkg-query -f '${Status}\t${Package}\n' -W 2>/dev/null \
-        | awk -F'\t' '$1 != "install ok installed" && $1 != "deinstall ok config-files" {print $0}')
+    broken_pkgs=$(broken_dpkg_records)
 
     if [[ -n "$broken_pkgs" ]]; then
         warning "Packages in non-standard dpkg states detected:"
@@ -105,7 +122,7 @@ check_package_inventory() {
 
     if command_exists dpkg-query; then
         local deb_count
-        deb_count=$(dpkg-query -f '${Status}\n' -W 2>/dev/null | grep -c '^install ok installed$' || true)
+        deb_count=$(count_installed_deb_packages)
         info "Installed DEB packages : $deb_count"
     fi
 
@@ -132,6 +149,17 @@ run_package_audit() {
     check_held_packages
     check_package_inventory
 }
+
+# Tests source this module to exercise helpers without a full audit run.
+if [[ -n "${KNOWNSTATE_PACKAGES_NO_AUTORUN:-}" ]]; then
+    return 0 2>/dev/null || exit 0
+fi
+
+knownstate_parse_report_args "package" \
+    "knownstate packages [--json|--full|--quiet] [--notify]" "" "$@"
+
+# Start findings only after flags validate so invalid usage leaks nothing.
+init_findings "packages"
 
 knownstate_finish_report_module "packages" "KNOWNSTATE PACKAGES AUDIT" \
     run_package_audit "knownstate packages --full"

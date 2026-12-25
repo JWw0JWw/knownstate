@@ -1987,6 +1987,184 @@ else
 fi
 rm -rf -- "$bundle_sandbox"
 
+# v0.9.0 Milestone 4 — speedups, all-mount health, PSI/reboot packages,
+# listener/autostart drift, auto-upgrades, and backup freshness.
+if grep -q '^MOUNT_IGNORE_PATTERNS="/snap/\*"$' "$ROOT/config/settings.conf" \
+    && grep -q '^PSI_CPU_WARN_AVG10=20$' "$ROOT/config/settings.conf" \
+    && grep -q '^PSI_CPU_WARN_AVG60=10$' "$ROOT/config/settings.conf" \
+    && grep -q '^PSI_MEMORY_WARN_AVG10=10$' "$ROOT/config/settings.conf" \
+    && grep -q '^PSI_MEMORY_WARN_AVG60=5$' "$ROOT/config/settings.conf" \
+    && grep -q '^PSI_IO_WARN_AVG10=20$' "$ROOT/config/settings.conf" \
+    && grep -q '^PSI_IO_WARN_AVG60=10$' "$ROOT/config/settings.conf" \
+    && grep -q '^BACKUP_EXPECT_DIR=""$' "$ROOT/config/settings.conf" \
+    && grep -q '^BACKUP_MAX_AGE_DAYS=7$' "$ROOT/config/settings.conf"; then
+    pass "settings.conf defines the MOUNT_IGNORE_PATTERNS, PSI, and BACKUP defaults"
+else
+    fail "settings.conf is missing one or more Milestone 4 settings"
+fi
+
+if grep -q 'MOUNT_IGNORE_PATTERNS' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'is_pseudo_fstype' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'squashfs|iso9660' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'df -P -T -i' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'KNOWNSTATE_DISK_MOUNT_WARN' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'KNOWNSTATE_DISK_MOUNT_CRITICAL' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'KNOWNSTATE_INODE_MOUNT_WARN' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'KNOWNSTATE_INODE_MOUNT_CRITICAL' "$ROOT/modules/health/health_check.sh"; then
+    pass "health checks all real local mounts and skips pseudo/read-only filesystems"
+else
+    fail "health all-mount disk/inode checks or mount filters are missing"
+fi
+
+if grep -q 'KNOWNSTATE_PROC_PRESSURE_DIR' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'PSI_CPU_WARN_AVG10' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'PSI_MEMORY_WARN_AVG60' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'PSI_IO_WARN_AVG60' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'KNOWNSTATE_PSI_UNAVAILABLE' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'KNOWNSTATE_REBOOT_PKGS_FILE' "$ROOT/modules/health/health_check.sh" \
+    && grep -q 'reboot-required.pkgs' "$ROOT/modules/health/health_check.sh"; then
+    pass "health reads PSI thresholds with an INFO fallback and reboot package names"
+else
+    fail "PSI or reboot-required package handling is missing"
+fi
+
+if grep -q 'PSI_CPU_WARN_AVG10' "$ROOT/modules/doctor/doctor.sh" \
+    && grep -q 'BACKUP_MAX_AGE_DAYS' "$ROOT/modules/doctor/doctor.sh" \
+    && grep -q 'PSI_CPU_WARN_AVG60' "$ROOT/config/settings.conf" \
+    && grep -q 'BACKUP_EXPECT_DIR' "$ROOT/lib/bundle_engine.py"; then
+    pass "doctor validates the new PSI/BACKUP settings and bundle whitelist includes them"
+else
+    fail "doctor or bundle whitelist does not cover the new settings"
+fi
+
+if python3 - "$ROOT/config/diagnostic_catalog.json" <<'PY'
+import json, sys
+
+catalog = json.load(open(sys.argv[1], encoding="utf-8"))["findings"]
+required = [
+    "KNOWNSTATE_DISK_MOUNTS_OK",
+    "KNOWNSTATE_DISK_MOUNT_WARN",
+    "KNOWNSTATE_DISK_MOUNT_CRITICAL",
+    "KNOWNSTATE_INODE_MOUNTS_OK",
+    "KNOWNSTATE_INODE_MOUNT_WARN",
+    "KNOWNSTATE_INODE_MOUNT_CRITICAL",
+    "KNOWNSTATE_PSI_PRESSURE",
+    "KNOWNSTATE_PSI_OK",
+    "KNOWNSTATE_PSI_UNAVAILABLE",
+    "KNOWNSTATE_NET_LISTENERS_BASELINE",
+    "KNOWNSTATE_NET_NEW_LISTENER",
+    "KNOWNSTATE_NET_LISTENERS_OK",
+    "KNOWNSTATE_SECURITY_AUTO_UPGRADES_OK",
+    "KNOWNSTATE_SECURITY_AUTO_UPGRADES_DISABLED",
+    "KNOWNSTATE_SECURITY_BACKUP_NOT_CONFIGURED",
+    "KNOWNSTATE_SECURITY_BACKUP_FRESH",
+    "KNOWNSTATE_SECURITY_BACKUP_STALE",
+    "KNOWNSTATE_SECURITY_BACKUP_MISSING",
+]
+missing = [
+    fid for fid in required
+    if fid not in catalog
+    or not (isinstance(catalog[fid].get("plain_english"), str) and catalog[fid]["plain_english"].strip())
+]
+raise SystemExit(1 if missing else 0)
+PY
+then
+    pass "All 18 new mount/PSI/listener/security findings are registered with plain_english"
+else
+    fail "One or more new findings are missing from the catalog or lack plain_english"
+fi
+
+if grep -q '^PREFIX_HASH_SIZE = 4 \* 1024' "$ROOT/modules/storage/duplicate_scan.py" \
+    && grep -q 'def calculate_prefix_sha256' "$ROOT/modules/storage/duplicate_scan.py" \
+    && grep -q 'prefix_groups' "$ROOT/modules/storage/duplicate_scan.py" \
+    && grep -q 'calculate_sha256(filepath)' "$ROOT/modules/storage/duplicate_scan.py"; then
+    pass "duplicate scan uses a 4 KiB prefix hash filter before full SHA-256"
+else
+    fail "duplicate scan prefix-hash fast path is missing"
+fi
+
+if [[ "$(grep -c 'dpkg-query -f' "$ROOT/modules/packages/package_audit.sh")" -eq 1 ]] \
+    && grep -q 'load_dpkg_status' "$ROOT/modules/packages/package_audit.sh" \
+    && grep -q 'DPKG_QUERY_LOADED' "$ROOT/modules/packages/package_audit.sh" \
+    && grep -q 'broken_dpkg_records' "$ROOT/modules/packages/package_audit.sh" \
+    && grep -q 'count_installed_deb_packages' "$ROOT/modules/packages/package_audit.sh"; then
+    pass "package audit shares one dpkg-query -W output across checks and counting"
+else
+    fail "package audit still invokes dpkg-query more than once or lacks the cache"
+fi
+
+if [[ "$(grep -c 'find "$HOME" -xdev' "$ROOT/modules/storage/storage_audit.sh")" -eq 1 ]] \
+    && [[ "$(grep -c 'load_home_scan' "$ROOT/modules/storage/storage_audit.sh")" -ge 4 ]] \
+    && grep -q 'HOME_SCAN_DATA' "$ROOT/modules/storage/storage_audit.sh" \
+    && grep -q 'KNOWNSTATE_REPORTS_DIR' "$ROOT/modules/storage/storage_audit.sh"; then
+    pass "storage audit walks HOME once and reuses the shared scan data"
+else
+    fail "storage audit still performs redundant HOME scans"
+fi
+
+if grep -q '"du", "-sm"' "$ROOT/lib/baseline_engine.py" \
+    && grep -q 'shutil.which("du")' "$ROOT/lib/baseline_engine.py" \
+    && grep -q 'def parse_failed_units' "$ROOT/lib/baseline_engine.py" \
+    && grep -q 'def collect_failed_units' "$ROOT/lib/baseline_engine.py"; then
+    pass "baseline engine uses du -sm with fallback and shares failed-unit parsing"
+else
+    fail "baseline engine du fast path or shared failed-unit helper is missing"
+fi
+
+if grep -q 'timeout 5 getent hosts ubuntu.com' "$ROOT/modules/network/network_audit.sh" \
+    && grep -q 'dns_lookup_ok' "$ROOT/modules/network/network_audit.sh" \
+    && grep -q 'KNOWNSTATE_NET_DNS_FAILED' "$ROOT/modules/network/network_audit.sh" \
+    && grep -q 'check_listener_drift' "$ROOT/modules/network/network_audit.sh" \
+    && grep -q 'network-drift --stdin' "$ROOT/modules/network/network_audit.sh"; then
+    pass "network audit bounds DNS lookups with timeout 5 and checks listener drift"
+else
+    fail "network DNS timeout or listener drift wiring is missing"
+fi
+
+if grep -q 'network_baseline.json' "$ROOT/lib/drift_engine.py" \
+    && grep -q 'def collect_autostart' "$ROOT/lib/drift_engine.py" \
+    && grep -q 'def collect_user_timers' "$ROOT/lib/drift_engine.py" \
+    && grep -q 'def parse_external_listeners' "$ROOT/lib/drift_engine.py" \
+    && grep -q 'def analyze_network_listeners' "$ROOT/lib/drift_engine.py" \
+    && grep -q 'Autostart Added' "$ROOT/lib/drift_engine.py" \
+    && grep -q 'User Timers Added' "$ROOT/lib/drift_engine.py"; then
+    pass "drift engine tracks external listeners, autostart entries, and user timers"
+else
+    fail "network/autostart/user-timer drift support is missing"
+fi
+
+if grep -q 'check_auto_upgrades' "$ROOT/modules/security/security_audit.sh" \
+    && grep -q '20auto-upgrades' "$ROOT/modules/security/security_audit.sh" \
+    && grep -q 'KNOWNSTATE_AUTO_UPGRADES_FILE' "$ROOT/modules/security/security_audit.sh" \
+    && grep -q 'check_backup_freshness' "$ROOT/modules/security/security_audit.sh" \
+    && grep -q 'BACKUP_EXPECT_DIR' "$ROOT/modules/security/security_audit.sh" \
+    && grep -q 'BACKUP_MAX_AGE_DAYS' "$ROOT/modules/security/security_audit.sh"; then
+    pass "security audit checks auto-upgrades and backup freshness read-only"
+else
+    fail "security auto-upgrades or backup freshness checks are missing"
+fi
+
+if grep -q 'test_prefix_hash_filters_before_full_sha256' "$ROOT/tests/test_engines.py" \
+    && grep -q 'test_network_listener_drift_baseline_and_new_listener' "$ROOT/tests/test_engines.py" \
+    && grep -q 'test_autostart_and_user_timers_are_collected_and_drifted' "$ROOT/tests/test_engines.py" \
+    && grep -q 'test_get_dir_mb_uses_du_and_falls_back' "$ROOT/tests/test_engines.py" \
+    && grep -q 'test_failed_units_share_system_and_user_parsing' "$ROOT/tests/test_engines.py" \
+    && grep -q 'test_v090_speed_and_audits' "$ROOT/modules/selftest/selftest.sh"; then
+    pass "engine unit tests and selftest section 32 cover the Milestone 4 changes"
+else
+    fail "Milestone 4 unit or sandbox test coverage is missing"
+fi
+
+if grep -q 'v0.9.0 Milestone 4' "$ROOT/PROGRESS.md" \
+    && grep -q 'MOUNT_IGNORE_PATTERNS' "$ROOT/README.md" \
+    && grep -q 'PSI' "$ROOT/README.md" \
+    && grep -q 'BACKUP_EXPECT_DIR' "$ROOT/GETTING_STARTED.md" \
+    && grep -q 'v0.9.0 Milestone 4' "$ROOT/AGENTS.md"; then
+    pass "Milestone 4 docs cover the new checks, settings, and progress checkpoint"
+else
+    fail "Milestone 4 documentation updates are incomplete"
+fi
+
 # Final results.
 printf '\n%s\n' "============================================================"
 printf 'PASSED: %d\n' "$PASS"

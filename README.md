@@ -390,12 +390,12 @@ shows the scheduled activation.
 
 | Command | Purpose |
 | --- | --- |
-| `health` | Disk, inode, RAM/swap, CPU load, zombies, units, reboot state |
+| `health` | Disk & inode on all local mounts, RAM/swap, PSI pressure, load, zombies, units, reboot packages |
 | `boot` | Boot timing, categorized kernel/journal faults, crashes |
-| `network` | Gateway, DNS, interface errors, external-listener exposure |
-| `storage` | Filesystems, read-only mounts, fstab, large files, duplicates |
+| `network` | Gateway, bounded DNS, interface errors, listener exposure and drift |
+| `storage` | Filesystems, read-only mounts, fstab, shared HOME scan, duplicates |
 | `hardware` | Thermal sensors, kernel throttling, SMART drive health |
-| `security` | UID 0, firewall, AppArmor, tmp permissions, updates, drift |
+| `security` | UID 0, firewall, AppArmor, tmp permissions, updates, auto-upgrades, backup age, drift |
 | `packages` | dpkg/APT consistency, held packages, package inventory |
 | `diagnostics` | Hardware and OS environment inventory |
 | `maintenance` | Reclaimable space audit and catalog-driven actions |
@@ -527,9 +527,41 @@ you intentionally expose. `BACKUP_MOUNT_DIR` is empty by default, which disables
 the unattended external backup runner; set it to the mount point of the backup
 drive to enable it. No personal mount UUID is required in tracked files.
 
-Other useful keys include `DISK_WARN_PERCENT`, `TEMP_WARN_C`, `TEMP_CRIT_C`,
-`LARGE_FILE_SIZE`, `TEMP_FILE_AGE_DAYS`, `TIMER_INTERVAL_*`, and the
-`MAX_REPORTS_*` caps.
+Other useful keys include `DISK_WARN_PERCENT`, `INODE_WARN_PERCENT`,
+`MOUNT_IGNORE_PATTERNS`, `PSI_CPU_WARN_AVG10` / `PSI_CPU_WARN_AVG60`,
+`PSI_MEMORY_WARN_AVG10` / `PSI_MEMORY_WARN_AVG60`, `PSI_IO_WARN_AVG10` /
+`PSI_IO_WARN_AVG60`, `TEMP_WARN_C`, `TEMP_CRIT_C`, `LARGE_FILE_SIZE`,
+`TEMP_FILE_AGE_DAYS`, `BACKUP_EXPECT_DIR`, `BACKUP_MAX_AGE_DAYS`,
+`TIMER_INTERVAL_*`, and the `MAX_REPORTS_*` caps.
+
+### Capacity, pressure, drift, and backup checks
+
+`knownstate health` checks disk and inode usage on every real local mount, not
+just `/`. Pseudo/virtual filesystems and `squashfs`/`iso9660` images are skipped,
+and `MOUNT_IGNORE_PATTERNS` (default `/snap/*`; colon- or space-separated) skips
+extra mount-point globs. Non-root mounts emit per-mount findings;
+`KNOWNSTATE_DISK_MOUNTS_OK` and `KNOWNSTATE_INODE_MOUNTS_OK` confirm that all real
+mounts are healthy.
+
+Pressure Stall Information (`/proc/pressure/{cpu,memory,io}`) is compared against
+the `PSI_*_WARN_AVG10` and `PSI_*_WARN_AVG60` thresholds; kernels without PSI
+report a clean `INFO` finding. When `/var/run/reboot-required` exists, the reboot
+notice includes package names from `/var/run/reboot-required.pkgs` when readable.
+
+External listeners seen by `ss -tulnp` are tracked in
+`snapshots/network_baseline.json`; the first run records the baseline and later
+new external listeners produce a `NOTICE`. Software drift also tracks
+`~/.config/autostart/*.desktop` entries and user systemd timers. Scans avoid
+redundant work: duplicate scanning filters same-size files with a 4 KiB prefix
+SHA-256 before full SHA-256 verification, package counting reuses one
+`dpkg-query -W` scan, the storage audit walks `$HOME` once, baseline journal size
+uses `du -sm` with a fallback, and DNS lookups are bounded by `timeout 5`.
+
+`knownstate security` reports whether automatic security updates are enabled in
+`/etc/apt/apt.conf.d/20auto-upgrades` (read-only), and checks backup freshness
+when `BACKUP_EXPECT_DIR` points to an archive folder. Set `BACKUP_MAX_AGE_DAYS`
+(default 7) for the age limit; when `BACKUP_EXPECT_DIR` is empty, the check is
+skipped with `INFO`.
 
 ## Backups and automation
 

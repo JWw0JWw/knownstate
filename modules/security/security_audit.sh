@@ -15,8 +15,12 @@ KNOWNSTATE_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 
 source "$KNOWNSTATE_ROOT/lib/common.sh"
 
-KNOWNSTATE_CONFIG="$KNOWNSTATE_ROOT/config/settings.conf"
+KNOWNSTATE_CONFIG="${KNOWNSTATE_SETTINGS_FILE:-$KNOWNSTATE_ROOT/config/settings.conf}"
 knownstate_source_settings "$KNOWNSTATE_CONFIG"
+
+BACKUP_EXPECT_DIR="${BACKUP_EXPECT_DIR:-}"
+BACKUP_MAX_AGE_DAYS="${BACKUP_MAX_AGE_DAYS:-7}"
+AUTO_UPGRADES_FILE="${KNOWNSTATE_AUTO_UPGRADES_FILE:-/etc/apt/apt.conf.d/20auto-upgrades}"
 
 # ------------------------------------------------------------
 # UID 0 account check
@@ -185,6 +189,108 @@ check_security_updates() {
 }
 
 # ------------------------------------------------------------
+# Automatic security updates (read-only config check)
+# ------------------------------------------------------------
+
+check_auto_upgrades() {
+    section "Automatic Security Updates"
+
+    local auto_file="${KNOWNSTATE_AUTO_UPGRADES_FILE:-$AUTO_UPGRADES_FILE}"
+    local enabled=0 detail=""
+    if [[ -r "$auto_file" ]]; then
+        if grep -Eq '^[[:space:]]*APT::Periodic::Unattended-Upgrade[[:space:]]+"[1-9][0-9]*"' "$auto_file" 2>/dev/null; then
+            if grep -Eq '^[[:space:]]*APT::Periodic::Update-Package-Lists[[:space:]]+"0"' "$auto_file" 2>/dev/null; then
+                detail="Update-Package-Lists is disabled"
+            else
+                enabled=1
+                detail="Unattended-Upgrade is enabled"
+            fi
+        else
+            detail="Unattended-Upgrade is not enabled"
+        fi
+    else
+        detail="$auto_file is missing or unreadable"
+    fi
+
+    if (( enabled == 1 )); then
+        success "Automatic security updates are enabled (${detail})."
+        record_finding "PASS" "KNOWNSTATE_SECURITY_AUTO_UPGRADES_OK" \
+            "Automatic security updates are enabled" \
+            "${auto_file}: ${detail}" ""
+    else
+        notice "Automatic security updates are not enabled (${detail})."
+        record_finding "NOTICE" "KNOWNSTATE_SECURITY_AUTO_UPGRADES_DISABLED" \
+            "Automatic security updates are not enabled" \
+            "${auto_file}: ${detail}" ""
+    fi
+}
+
+# ------------------------------------------------------------
+# Backup freshness (when BACKUP_EXPECT_DIR is configured)
+# ------------------------------------------------------------
+
+check_backup_freshness() {
+    section "Backup Freshness"
+
+    if [[ -z "$BACKUP_EXPECT_DIR" ]]; then
+        info "BACKUP_EXPECT_DIR is not configured; skipping backup age check."
+        record_finding "INFO" "KNOWNSTATE_SECURITY_BACKUP_NOT_CONFIGURED" \
+            "Backup freshness check skipped: BACKUP_EXPECT_DIR is not configured" \
+            "Set BACKUP_EXPECT_DIR in config/local.conf to enable this check" ""
+        return
+    fi
+
+    if [[ ! -d "$BACKUP_EXPECT_DIR" || ! -r "$BACKUP_EXPECT_DIR" ]]; then
+        notice "Backup directory is missing or unreadable: $BACKUP_EXPECT_DIR"
+        record_finding "NOTICE" "KNOWNSTATE_SECURITY_BACKUP_MISSING" \
+            "Configured backup directory is missing or unreadable" \
+            "BACKUP_EXPECT_DIR=$BACKUP_EXPECT_DIR" ""
+        return
+    fi
+
+    local newest="" newest_epoch="" newest_path=""
+    newest=$(find "$BACKUP_EXPECT_DIR" -type f \
+        \( -name '*.tar.gz' -o -name '*.tgz' -o -name '*.tar' \
+        -o -name '*.tar.xz' -o -name '*.tar.zst' -o -name '*.zip' \) \
+        -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n 1 || true)
+
+    if [[ -z "$newest" ]]; then
+        notice "No backup archives found in $BACKUP_EXPECT_DIR."
+        record_finding "NOTICE" "KNOWNSTATE_SECURITY_BACKUP_MISSING" \
+            "No backup archives found in configured directory" \
+            "BACKUP_EXPECT_DIR=$BACKUP_EXPECT_DIR" ""
+        return
+    fi
+
+    newest_epoch="${newest%%$'\t'*}"
+    newest_path="${newest#*$'\t'}"
+    newest_epoch="${newest_epoch%%.*}"
+    [[ "$newest_epoch" =~ ^[0-9]+$ ]] || newest_epoch=0
+
+    local max_days="${BACKUP_MAX_AGE_DAYS:-7}"
+    [[ "$max_days" =~ ^[0-9]+$ ]] || max_days=7
+    max_days=$(( 10#$max_days ))
+    local now age_seconds age_days
+    now=$(date '+%s')
+    age_seconds=$(( now - newest_epoch ))
+    (( age_seconds < 0 )) && age_seconds=0
+    age_days=$(( age_seconds / 86400 ))
+
+    if (( age_seconds > max_days * 86400 )); then
+        age_days=$(( (age_seconds + 86399) / 86400 ))
+        notice "Newest backup archive is stale (${age_days} days old; limit ${max_days} days)."
+        record_finding "NOTICE" "KNOWNSTATE_SECURITY_BACKUP_STALE" \
+            "Newest backup archive is ${age_days} days old (limit ${max_days} days)" \
+            "Newest archive: $newest_path" ""
+    else
+        success "Newest backup archive is recent (${age_days} days old; limit ${max_days} days)."
+        record_finding "PASS" "KNOWNSTATE_SECURITY_BACKUP_FRESH" \
+            "Newest backup archive is ${age_days} days old (limit ${max_days} days)" \
+            "Newest archive: $newest_path" ""
+    fi
+}
+
+# ------------------------------------------------------------
 # Privileged group & critical config drift
 # ------------------------------------------------------------
 
@@ -298,6 +404,8 @@ run_security_audit() {
     check_apparmor
     check_tmp_permissions
     check_security_updates
+    check_auto_upgrades
+    check_backup_freshness
     check_security_drift
     check_world_writable_paths
 }
