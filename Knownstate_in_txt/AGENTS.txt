@@ -67,7 +67,8 @@ Knownstate/
 │   ├── findings_engine.py            # Severity ranking, compact digests, placeholder substitution & catalog validator
 │   ├── baseline_engine.py            # Point-in-time metric snapshots & trend delta engine
 │   ├── drift_engine.py               # Software (DEB/Snap), persistence (systemd/cron) & security drift engine
-│   └── timer_engine.py               # Report-timer interval validation & systemd user-unit rendering
+│   ├── timer_engine.py               # Report-timer interval validation & systemd user-unit rendering
+│   └── bundle_engine.py              # Deterministic support-bundle redaction & settings whitelist
 ├── modules/
 │   ├── health/health_check.sh        # Disk, inodes, RAM/swap, CPU load, zombies, system/user units, reboot status
 │   ├── boot/boot_audit.sh            # Boot timing, categorized kernel faults, boot-journal categories & /var/crash
@@ -89,6 +90,8 @@ Knownstate/
 │   │   ├── backup.sh                 # Cross-filesystem backup creation, SHA-256/gzip/tar verify & test-restore
 │   │   └── auto_backup.sh            # Unattended external backup runner (systemd user timer/path)
 │   ├── investigate/investigate.sh    # Multi-stage read-only deep dive by topic or KNOWNSTATE_* Finding ID
+│   ├── resolve/resolve.sh            # Guided tier-aware resolution (levels 1-4, preview/confirm/verify)
+│   ├── bundle/bundle.sh              # Read-only sanitized support bundle with MANIFEST & redaction
 │   ├── overview/overview.sh          # Master orchestrator combining all audits + compact digest + report diff
 │   ├── selftest/selftest.sh          # Toolkit self-audit (files, syntax, catalog cross-ref, contracts & probes)
 │   └── timers/report_timers.sh       # Unprivileged systemd user report timers (status/enable/disable/interval/reset)
@@ -132,6 +135,7 @@ All audit modules must integrate with `lib/common.sh` and `lib/findings_engine.p
    - Every standalone report writer (`health`, `boot`, `network`, `storage`, `hardware`, `security`, `packages`, `maintenance audit`) and `knownstate overview` accept `--json`, alone or with `--notify`. The complete human-readable report is still saved under `reports/`, dual retention still runs, and notifications still respect `--notify` / `KNOWNSTATE_TIMER_NOTIFY=1`.
    - In json mode stdout carries exactly one JSON document from `lib/findings_engine.py render-json` (`schema_version` `1.0`, `tool`, `version`, `command`, `overall_status`, `counts`, `report_path`, per-module `modules` roll-up for `overview`, and every finding with `id`/`title`/`category`/`context`/`actionable`/`remediation_level`/`remediation_command`/`investigate_command`). Module banners and `[INFO]`/`[PASS]` chatter stay out of stdout, and retention warnings go to stderr.
    - `knownstate_resolve_terminal_detail` in `lib/common.sh` resolves the flag, and `--json` conflicts with `--full` or `--quiet` (exit `2` in either order). `KNOWNSTATE_OVERVIEW_MODE=1` keeps sub-modules on the text capture, so `overview --json` never emits nested JSON objects.
+5. **Context-Preserving Commands & Digest Tiers:** `render-digest` and `render-json` keep recorded context keys as shell-quoted arguments on the suggested `knownstate investigate ...` command (for example `UNIT=foo.service SCOPE_FLAG=--user`), so `investigate` substitutes placeholders and never leaves literal `{UNIT}` text. Digest remediation hints carry their safety-tier label (`[Level 1]`, `[Level 2 — preview & confirm]`, `[Level 3 — review & manual confirm]`); Level 4 findings are marked `[Level 4 — manual guidance only]` with no automatic command. Report action blocks print a `Resolve : knownstate resolve <ID> [KEY=VALUE ...]` line so `knownstate resolve` can list exact commands from the latest overview report.
 
 ---
 
@@ -140,6 +144,8 @@ All audit modules must integrate with `lib/common.sh` and `lib/findings_engine.p
 - **Level 2 (Interactive Cleanup):** APT cache (`apt-get clean`), `apt-get autoremove`, journal vacuuming, `systemd-tmpfiles --clean`, duplicate file review (`duplicate_scan.py --clean`). Must preview impact and ask `[y/N]` confirmation.
 - **Level 3 (Guided Remediation):** Failed systemd services, firewall/AppArmor changes, package DB errors, mount issues. Print diagnostic/repair commands; **never** auto-execute.
 - **Level 4 (Manual Intervention Only):** Thermal/SMART hardware alerts, exposed ports, security drift, world-writable sensitive paths, filesystem corruption (`fsck` must **never** be run automatically on mounted filesystems), kernel panics/OOMs, unexpected UID 0 accounts.
+
+`knownstate resolve` enforces this model interactively through `modules/resolve/resolve.sh`. With no arguments it reads the latest `overview` report (or prints a quick prompt when none exists) and lists active `NOTICE`/`WARN`/`CRITICAL` findings with their tier and exact `knownstate resolve <ID> [KEY=VALUE ...]` command. With a Finding ID it shows the title, `In Plain English` summary, and safety level: Levels 1–2 run the catalog `dry_run` preview, prompt `Run this Level <N> action now? [y/N]: ` (exiting `0` on `N`, empty input, or non-interactive stdin), run the catalog `command` only after `y`, then immediately run `verify`; Level 3 runs only the read-only preview and prints `[Level 3 — Manual Confirmation Required]` with copy-pasteable repair and verify commands; Level 4 prints `[Level 4 — Manual Intervention Only]` and the catalog guidance without executing anything. Unknown IDs exit `1` and invalid usage exits `2`. The command never prompts for `sudo`.
 
 ---
 
@@ -164,6 +170,9 @@ The v0.8.1 milestone is a patch and onboarding release that adds the `0.8.1` ver
    - Eliminate host-specific hardcoded paths or usernames in tracked defaults (derive paths from `$KNOWNSTATE_ROOT` / `$HOME`), maintain a clear `README.md` with installation, quickstart, configuration, and safety-model documentation, and keep terminal formatting crisp and consistent across all commands.
    - Public release assets are `README.md`, the MIT `LICENSE`, `scripts/install.sh`, and `scripts/knownstate-completion.bash`; host-specific values belong only in the gitignored `config/local.conf`, which is loaded immediately after `config/settings.conf`. The installer is unprivileged, refuses unrelated symlink/file collisions, never edits shell profiles or `/usr/local/bin`, and can be exercised safely under a temporary `HOME`. Timer commands reject root and preflight the unprivileged systemd user manager before writing units.
    - `knownstate doctor` is the first-run readiness check. It reports the Bash/Python runtime, the resolved checkout and runtime-directory write access, `PATH` and Bash completion, `config/settings.conf` plus the optional `config/local.conf`, catalog validation, the `systemd` user manager and notifications, and the core/optional utilities (naming the audit module that uses each optional tool). It also validates the active threshold, retention, and timer values read from both configuration files — integer and `0-100` percentage checks, non-negative retention counts, `warn < crit` ordering for disk/inode/memory/temperature pairs, and `lib/timer_engine.py` interval validation for every `TIMER_INTERVAL_*` key — printing `[WARN]` diagnostics with the offending key name and never rewriting either file. It is read-only, saves no report, exits `0`/`1`/`2`, and never prompts for `sudo`.
+5. **Guided Resolution & Sanitized Support Bundles (v0.9.0 Milestone 3) — IMPLEMENTED:**
+   - `knownstate resolve [FINDING_ID [KEY=VALUE ...]]` (`modules/resolve/resolve.sh`) reads the latest `overview` report to list active `NOTICE`/`WARN`/`CRITICAL` findings with tiers and exact resolve commands, or displays one finding's title, `In Plain English` summary, and safety level. Level 1–2 actions preview, prompt `[y/N]`, execute, and verify; Level 3 prints `[Level 3 — Manual Confirmation Required]` plus manual repair/verify commands; Level 4 prints `[Level 4 — Manual Intervention Only]` and guidance only. `lib/findings_engine.py` provides `resolve-info` and `resolve-list` for catalog resolution and report parsing.
+   - `knownstate bundle [--output PATH]` (`modules/bundle/bundle.sh` with `lib/bundle_engine.py`) is strictly read-only and collects `knownstate --version`, `knownstate doctor`, `knownstate timer status`, `knownstate overview --json` plus the saved report, and whitelisted keys from `config/settings.conf` + `config/local.conf` (never raw shell lines or unknown/secret keys). `lib/bundle_engine.py` deterministically redacts `$USER` → `<USER>`, `$HOME` → `<HOME>`, hostname/FQDN → `<HOST>`, non-loopback IPv4/IPv6 → `<IP_N>`, MAC addresses → `<MAC_N>`, and `/dev/disk/by-uuid/*` or UUIDs → `<UUID_N>` across all collected files. It writes `reports/knownstate_bundle_<YYYYmmdd_HHMMSS>.tar.gz` (or `--output PATH`, refusing to overwrite existing files) with a `MANIFEST.txt` listing every included file and redaction rule, never prompts for `sudo`, and exits `2` on invalid usage.
 
 ---
 
@@ -178,6 +187,6 @@ Before considering any task complete, agents **must** run and pass all five rele
 
 Supporting rules:
 - The fast Python engine suite (`python3 tests/test_engines.py`, stdlib `unittest`, under 2 seconds) must stay green and runs from `tests/test_structure.sh` and CI, including inside the relocated non-Git archive export.
-- Whenever new files, commands, settings, or maintenance actions are added, update `tests/test_structure.sh` and `modules/selftest/selftest.sh` to cover them, including dual retention (selftest section 20), notifications (section 21), and public-release portability/ergonomics (section 22).
+- Whenever new files, commands, settings, or maintenance actions are added, update `tests/test_structure.sh` and `modules/selftest/selftest.sh` to cover them, including dual retention (selftest section 20), notifications (section 21), public-release portability/ergonomics (section 22), configuration validation (section 29), and resolve/bundle behavior (sections 30–31).
 - Update `PROGRESS.md` at every checkpoint (Workflow Rule 5) so the next session knows what changed, what is blocked, and the exact next step.
 - CI (`.github/workflows/ci.yml`) mirrors these gates on every push and pull request, including both suites inside a relocated non-Git `git archive` export. CI is a backstop for the branches that reach GitHub, never a substitute for running the gates locally before the pull request.

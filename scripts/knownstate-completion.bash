@@ -18,7 +18,8 @@ _knownstate() {
 
     commands="help version test selftest health boot network storage \
 hardware duplicates backup security packages diagnostics doctor tour \
-whats-new timer maintenance log overview trends changes investigate"
+whats-new timer maintenance log overview trends changes investigate \
+resolve bundle"
     reports="overview health boot network storage security packages \
 maintenance hardware duplicates"
     timer_actions="status enable disable interval reset notify help"
@@ -67,6 +68,14 @@ clean-reports update-index upgrade help"
             ;;
         whats-new)
             COMPREPLY=( $(compgen -W "--all --check help" -- "$cur") )
+            return 0
+            ;;
+        bundle)
+            COMPREPLY=( $(compgen -W "--output help" -- "$cur") )
+            return 0
+            ;;
+        resolve)
+            COMPREPLY=( $(compgen -W "help" -- "$cur") )
             return 0
             ;;
         duplicates)

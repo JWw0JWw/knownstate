@@ -21,6 +21,8 @@ Knownstate
 │   ├── baseline_engine.txt
 │   ├── boot_audit.txt
 │   ├── bug_report.txt
+│   ├── bundle.txt
+│   ├── bundle_engine.txt
 │   ├── common.txt
 │   ├── diagnostic_catalog.txt
 │   ├── diagnostics.txt
@@ -43,6 +45,7 @@ Knownstate
 │   ├── package_audit.txt
 │   ├── report_retention.txt
 │   ├── report_timers.txt
+│   ├── resolve.txt
 │   ├── security_audit.txt
 │   ├── selftest.txt
 │   ├── settings.txt
@@ -66,6 +69,7 @@ Knownstate
 ├── knownstate
 ├── lib/
 │   ├── baseline_engine.py
+│   ├── bundle_engine.py
 │   ├── common.sh
 │   ├── drift_engine.py
 │   ├── findings_engine.py
@@ -79,6 +83,8 @@ Knownstate
 │   │   └── backup.sh
 │   ├── boot/
 │   │   └── boot_audit.sh
+│   ├── bundle/
+│   │   └── bundle.sh
 │   ├── diagnostics/
 │   │   └── diagnostics.sh
 │   ├── doctor/
@@ -98,6 +104,8 @@ Knownstate
 │   │   └── overview.sh
 │   ├── packages/
 │   │   └── package_audit.sh
+│   ├── resolve/
+│   │   └── resolve.sh
 │   ├── security/
 │   │   └── security_audit.sh
 │   ├── selftest/
@@ -121,4 +129,4 @@ Knownstate
     ├── test_engines.py
     └── test_structure.sh
 
-31 directories, 90 files
+33 directories, 96 files

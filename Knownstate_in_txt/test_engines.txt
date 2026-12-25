@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import stat
 import sys
 import tempfile
@@ -26,6 +27,7 @@ if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
 import baseline_engine  # noqa: E402
+import bundle_engine  # noqa: E402
 import drift_engine  # noqa: E402
 import findings_engine  # noqa: E402
 import notify_engine  # noqa: E402
@@ -287,9 +289,15 @@ class FindingsEngineTests(EngineTestCase):
         self.assertIn(
             "[WARN] KNOWNSTATE_SERVICE_FAILURE (health) Unit failed", compact
         )
-        self.assertIn("\u2192 systemctl restart demo.service", compact)
         self.assertIn(
-            "\u2192 knownstate investigate KNOWNSTATE_SERVICE_FAILURE", compact
+            "\u2192 [Level 3 \u2014 review & manual confirm] "
+            "systemctl restart demo.service",
+            compact,
+        )
+        self.assertIn(
+            "\u2192 knownstate investigate KNOWNSTATE_SERVICE_FAILURE "
+            "UNIT=demo.service",
+            compact,
         )
         self.assertIn("Full detail: knownstate health --full", compact)
 
@@ -450,7 +458,8 @@ class FindingsEngineTests(EngineTestCase):
         )
         self.assertEqual(
             warn["investigate_command"],
-            "knownstate investigate KNOWNSTATE_SERVICE_FAILURE",
+            "knownstate investigate KNOWNSTATE_SERVICE_FAILURE "
+            "UNIT=demo.service",
         )
         self.assertTrue(warn["title"])
         self.assertTrue(warn["category"])
@@ -464,6 +473,223 @@ class FindingsEngineTests(EngineTestCase):
             )
         )
         self.assertEqual(single["modules"], [])
+
+
+    def test_context_preserving_investigate_commands(self):
+        findings_path = self.write_findings(
+            "context.tsv",
+            [
+                (
+                    "WARN",
+                    "KNOWNSTATE_SERVICE_FAILURE",
+                    "health",
+                    "User unit failed",
+                    "UNIT=foo.service;SCOPE_FLAG=--user",
+                )
+            ],
+        )
+
+        document = json.loads(
+            findings_engine.render_json(
+                findings_path,
+                CATALOG,
+                "/tmp/report.txt",
+                "knownstate health",
+            )
+        )
+        expected = (
+            "knownstate investigate KNOWNSTATE_SERVICE_FAILURE "
+            "UNIT=foo.service SCOPE_FLAG=--user"
+        )
+        self.assertEqual(document["findings"][0]["investigate_command"], expected)
+
+        digest = findings_engine.render_digest(
+            "compact",
+            findings_path,
+            CATALOG,
+            "/tmp/report.txt",
+            "KNOWNSTATE HEALTH",
+        )
+        self.assertIn(f"\u2192 {expected}", digest)
+        self.assertNotIn("{UNIT}", digest)
+        self.assertNotIn("{SCOPE_FLAG}", digest)
+
+        # Values with spaces stay a single shell-quoted argument.
+        quoted = findings_engine.Finding(
+            "2026-01-01 00:00:00",
+            "health",
+            "WARN",
+            "KNOWNSTATE_SERVICE_FAILURE",
+            "Unit failed",
+            context={"UNIT": "my unit.service", "SCOPE_FLAG": "--user"},
+        )
+        command = findings_engine.investigate_command(quoted)
+        self.assertEqual(
+            shlex.split(command),
+            [
+                "knownstate",
+                "investigate",
+                "KNOWNSTATE_SERVICE_FAILURE",
+                "UNIT=my unit.service",
+                "SCOPE_FLAG=--user",
+            ],
+        )
+
+    def test_digest_tier_labels_and_manual_level4(self):
+        findings_path = self.write_findings(
+            "tiers.tsv",
+            [
+                (
+                    "NOTICE",
+                    "KNOWNSTATE_EXPIRED_REPORTS",
+                    "maintenance",
+                    "Old reports",
+                    "",
+                ),
+                (
+                    "NOTICE",
+                    "KNOWNSTATE_APT_CACHE_LARGE",
+                    "maintenance",
+                    "Cache is large",
+                    "",
+                ),
+                (
+                    "WARN",
+                    "KNOWNSTATE_SERVICE_FAILURE",
+                    "health",
+                    "Unit failed",
+                    "UNIT=foo.service;SCOPE_FLAG=--user",
+                ),
+                (
+                    "CRITICAL",
+                    "KNOWNSTATE_RO_MOUNT_DETECTED",
+                    "storage",
+                    "Read-only mount",
+                    "",
+                ),
+            ],
+        )
+
+        digest = findings_engine.render_digest(
+            "compact",
+            findings_path,
+            CATALOG,
+            "/tmp/report.txt",
+            "KNOWNSTATE TEST",
+        )
+        self.assertIn(
+            "\u2192 [Level 1] knownstate maintenance clean-reports", digest
+        )
+        self.assertIn(
+            "\u2192 [Level 2 \u2014 preview & confirm] "
+            "knownstate maintenance clean-cache",
+            digest,
+        )
+        self.assertIn(
+            "\u2192 [Level 3 \u2014 review & manual confirm] "
+            "systemctl --user restart foo.service",
+            digest,
+        )
+        self.assertIn(
+            "\u2192 knownstate investigate KNOWNSTATE_SERVICE_FAILURE "
+            "UNIT=foo.service SCOPE_FLAG=--user",
+            digest,
+        )
+        self.assertIn("[Level 4 \u2014 manual guidance only]", digest)
+        self.assertIn(
+            "\u2192 knownstate investigate KNOWNSTATE_RO_MOUNT_DETECTED", digest
+        )
+
+    def test_resolve_info_and_list(self):
+        status, output, _stderr = capture(
+            findings_engine.resolve_info,
+            ["KNOWNSTATE_SERVICE_FAILURE", "UNIT=foo.service", "SCOPE_FLAG=--user"],
+        )
+        self.assertEqual(status, 0)
+        fields = dict(
+            line.split("\t", 1)
+            for line in output.splitlines()
+            if "\t" in line
+        )
+        self.assertEqual(fields["finding_id"], "KNOWNSTATE_SERVICE_FAILURE")
+        self.assertEqual(fields["level"], "3")
+        self.assertIn("foo.service", fields["plain_english"])
+        self.assertEqual(
+            fields["command"], "systemctl --user restart foo.service"
+        )
+        self.assertEqual(
+            fields["dry_run"],
+            "systemctl --user status foo.service --no-pager -l",
+        )
+        self.assertEqual(
+            fields["verify"], "systemctl --user is-active foo.service"
+        )
+
+        status, _output, stderr = capture(
+            findings_engine.resolve_info, ["KNOWNSTATE_NOT_A_REAL_ID"]
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("Unknown Finding ID", stderr)
+        status, _output, stderr = capture(findings_engine.resolve_info, [])
+        self.assertEqual(status, 2)
+        self.assertIn("Usage:", stderr)
+
+        report = self.tmp / "overview_20260101_000000.txt"
+        report.write_text(
+            "\n".join(
+                [
+                    "PRIORITY FINDINGS",
+                    "  - [WARN] KNOWNSTATE_SERVICE_FAILURE [ACTIONABLE] (health) Unit failed",
+                    "  - [NOTICE] KNOWNSTATE_APT_CACHE_LARGE [ACTIONABLE] (maintenance) Cache is large",
+                    "  - [CRITICAL] KNOWNSTATE_RO_MOUNT_DETECTED (storage) Read-only mount",
+                    "  - [NOTICE] KNOWNSTATE_REBOOT_REQUIRED (health) Reboot required",
+                    "[WARN] KNOWNSTATE_SERVICE_FAILURE [ACTIONABLE] (health)",
+                    "  Resolve      : knownstate resolve KNOWNSTATE_SERVICE_FAILURE UNIT=foo.service SCOPE_FLAG=--user",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        status, listing, _stderr = capture(
+            findings_engine.resolve_list, [str(report), "--catalog", str(CATALOG)]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "[CRITICAL] [Level 4 \u2014 manual guidance only] "
+            "KNOWNSTATE_RO_MOUNT_DETECTED",
+            listing,
+        )
+        self.assertIn(
+            "[WARN] [Level 3 \u2014 review & manual confirm] "
+            "KNOWNSTATE_SERVICE_FAILURE",
+            listing,
+        )
+        self.assertIn(
+            "    knownstate resolve KNOWNSTATE_SERVICE_FAILURE "
+            "UNIT=foo.service SCOPE_FLAG=--user",
+            listing,
+        )
+        self.assertIn(
+            "[NOTICE] [Level 2 \u2014 preview & confirm] "
+            "KNOWNSTATE_APT_CACHE_LARGE",
+            listing,
+        )
+        self.assertIn(
+            "[NOTICE] [Manual review] KNOWNSTATE_REBOOT_REQUIRED", listing
+        )
+        self.assertLess(
+            listing.index("KNOWNSTATE_RO_MOUNT_DETECTED"),
+            listing.index("KNOWNSTATE_SERVICE_FAILURE"),
+        )
+        self.assertLess(
+            listing.index("KNOWNSTATE_SERVICE_FAILURE"),
+            listing.index("KNOWNSTATE_APT_CACHE_LARGE"),
+        )
+        status, _output, stderr = capture(
+            findings_engine.resolve_list, [str(self.tmp / "missing.txt")]
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("Overview report not found", stderr)
 
 
 class ReportRetentionTests(EngineTestCase):
@@ -1329,6 +1555,183 @@ class BaselineDriftTests(EngineTestCase):
             sorted(path.name for path in drift_path.parent.iterdir()),
             ["baseline_history.json", "software_baseline.json"],
         )
+
+
+class BundleEngineTests(EngineTestCase):
+    def test_redacts_identifiers_deterministically(self):
+        redactor = bundle_engine.Redactor(
+            user="alice",
+            home="/home/alice",
+            hosts=["alice-laptop.example.test", "alice-laptop"],
+        )
+        text = "\n".join(
+            [
+                "user=alice home=/home/alice literal=$HOME short=${HOME}",
+                "host=alice-laptop.example.test short=alice-laptop other=Ubuntu",
+                "v4=192.0.2.10 backup=192.0.2.20 repeat=192.0.2.10 loop=127.0.0.1 zero=0.0.0.0",
+                "v6=2001:db8::5 loop6=::1",
+                "mac=AA:BB:CC:DD:EE:FF repeat=aa:bb:cc:dd:ee:ff",
+                "uuid=12345678-1234-5678-1234-567812345678",
+                "disk=/dev/disk/by-uuid/12345678-1234-5678-1234-567812345678",
+                "disk2=/dev/disk/by-uuid/other-disk",
+            ]
+        )
+        output = redactor.redact(text)
+
+        self.assertIn(
+            "user=<USER> home=<HOME> literal=<HOME> short=<HOME>", output
+        )
+        self.assertIn("host=<HOST> short=<HOST> other=Ubuntu", output)
+        self.assertIn(
+            "v4=<IP_1> backup=<IP_2> repeat=<IP_1> loop=127.0.0.1 zero=<IP_3>",
+            output,
+        )
+        self.assertIn("v6=<IP_4> loop6=::1", output)
+        self.assertIn("mac=<MAC_1> repeat=<MAC_1>", output)
+        self.assertIn("uuid=<UUID_1>", output)
+        self.assertIn("disk=<UUID_1>", output)
+        self.assertIn("disk2=<UUID_2>", output)
+        self.assertNotIn("alice", output)
+        self.assertNotIn("192.0.2.", output)
+        self.assertNotIn("2001:db8", output)
+        self.assertNotIn("AA:BB", output)
+        self.assertNotIn("12345678-1234", output)
+
+        # A separate call with the same input gives identical tokens.
+        self.assertEqual(
+            bundle_engine.redact_text(
+                text,
+                user="alice",
+                home="/home/alice",
+                hosts=["alice-laptop.example.test", "alice-laptop"],
+            ),
+            output,
+        )
+
+    def test_redact_directory_shares_tokens_and_is_idempotent(self):
+        directory = self.tmp / "bundle"
+        (directory / "nested").mkdir(parents=True)
+        first = directory / "a.txt"
+        second = directory / "nested" / "b.txt"
+        first.write_text(
+            "ip=192.0.2.10 host=alice-laptop user=alice\n", encoding="utf-8"
+        )
+        second.write_text(
+            "\n".join(
+                [
+                    "ip=192.0.2.10",
+                    "mac=AA:BB:CC:DD:EE:FF",
+                    "uuid=12345678-1234-5678-1234-567812345678",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        redactor = bundle_engine.Redactor(
+            user="alice", home="/home/alice", hosts=["alice-laptop"]
+        )
+        self.assertEqual(bundle_engine.redact_directory(directory, redactor), 2)
+        first_text = first.read_text(encoding="utf-8")
+        second_text = second.read_text(encoding="utf-8")
+        self.assertIn("ip=<IP_1>", first_text)
+        self.assertIn("ip=<IP_1>", second_text)
+        self.assertIn("mac=<MAC_1>", second_text)
+        self.assertIn("uuid=<UUID_1>", second_text)
+        self.assertNotIn("192.0.2.10", first_text + second_text)
+
+        # Redacting the already-tokenized directory changes nothing.
+        self.assertEqual(
+            bundle_engine.redact_directory(
+                directory,
+                bundle_engine.Redactor(
+                    user="alice",
+                    home="/home/alice",
+                    hosts=["alice-laptop"],
+                ),
+            ),
+            2,
+        )
+        self.assertEqual(first.read_text(encoding="utf-8"), first_text)
+        self.assertEqual(second.read_text(encoding="utf-8"), second_text)
+
+        # The CLI accepts explicit identity options for sandboxed use.
+        cli_file = directory / "cli.txt"
+        cli_file.write_text("alice 198.51.100.4\n", encoding="utf-8")
+        self.assertEqual(
+            bundle_engine.main(
+                [
+                    "redact-dir",
+                    str(directory),
+                    "--user",
+                    "alice",
+                    "--home",
+                    "/home/alice",
+                    "--hostname",
+                    "alice-laptop",
+                ]
+            ),
+            0,
+        )
+        self.assertEqual(
+            cli_file.read_text(encoding="utf-8"), "<USER> <IP_1>\n"
+        )
+
+    def test_settings_whitelist(self):
+        config_dir = self.tmp / "config"
+        config_dir.mkdir()
+        settings = config_dir / "settings.conf"
+        settings.write_text(
+            "\n".join(
+                [
+                    "# Settings comment",
+                    "DISK_WARN_PERCENT=80",
+                    "MAX_REPORTS_HEALTH=30",
+                    "TIMER_NOTIFY_ENABLED=false",
+                    "SECRET_TOKEN=hidden",
+                    'export ALLOWED_EXTERNAL_PORTS="5353"',
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        (config_dir / "local.conf").write_text(
+            "\n".join(
+                [
+                    "DISK_WARN_PERCENT=70 # host override",
+                    "export TIMER_INTERVAL_HEALTH='hourly'",
+                    "BUNDLE_API_KEY=do-not-leak",
+                    "echo raw-line-should-not-appear",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        values = bundle_engine.load_whitelisted_settings(settings)
+        self.assertEqual(values["DISK_WARN_PERCENT"], "70")
+        self.assertEqual(values["MAX_REPORTS_HEALTH"], "30")
+        self.assertEqual(values["TIMER_NOTIFY_ENABLED"], "false")
+        self.assertEqual(values["ALLOWED_EXTERNAL_PORTS"], "5353")
+        self.assertEqual(values["TIMER_INTERVAL_HEALTH"], "hourly")
+        self.assertNotIn("SECRET_TOKEN", values)
+        self.assertNotIn("BUNDLE_API_KEY", values)
+
+        status, output, _stderr = capture(
+            bundle_engine.main, ["settings-whitelist", str(settings)]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("DISK_WARN_PERCENT=70\n", output)
+        self.assertNotIn("hidden", output)
+        self.assertNotIn("raw-line-should-not-appear", output)
+        self.assertNotIn("#", output)
+
+        status, _output, stderr = capture(
+            bundle_engine.main,
+            ["settings-whitelist", str(config_dir / "missing.conf")],
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("Settings file not found", stderr)
 
 
 if __name__ == "__main__":
