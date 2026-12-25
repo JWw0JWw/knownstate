@@ -3,7 +3,8 @@
   "placeholder_schema": {
     "allowed": [
       "UNIT",
-      "SCOPE_FLAG"
+      "SCOPE_FLAG",
+      "MOUNT"
     ]
   },
   "findings": {
@@ -1262,6 +1263,208 @@
         "lsblk -d -o NAME,TYPE,MODEL",
         "sudo smartctl -H /dev/sda",
         "knownstate hardware"
+      ]
+    },
+    "KNOWNSTATE_DISK_MOUNT_WARN": {
+      "category": "storage",
+      "default_severity": "WARN",
+      "title": "Filesystem {MOUNT} usage exceeds warning threshold",
+      "significance": "A non-root local filesystem is filling up and can cause service failures or lost writes if it reaches capacity.",
+      "plain_english": "The drive or partition mounted at `{MOUNT}` is getting full. Free up some space there soon so apps and logs keep working.",
+      "diagnostics": [
+        "df -hT {MOUNT}",
+        "sudo du -xhd 1 {MOUNT} | sort -h | tail -n 15",
+        "knownstate health --full"
+      ]
+    },
+    "KNOWNSTATE_DISK_MOUNT_CRITICAL": {
+      "category": "storage",
+      "default_severity": "CRITICAL",
+      "title": "Filesystem {MOUNT} usage is critically full",
+      "significance": "A non-root local filesystem is almost out of space, which can cause service crashes and failed writes.",
+      "plain_english": "The drive or partition mounted at `{MOUNT}` is almost out of free space. Move or remove files there now so services can keep writing safely.",
+      "diagnostics": [
+        "df -hT {MOUNT}",
+        "sudo du -xhd 1 {MOUNT} | sort -h | tail -n 15",
+        "knownstate health --full"
+      ]
+    },
+    "KNOWNSTATE_DISK_MOUNTS_OK": {
+      "category": "storage",
+      "default_severity": "PASS",
+      "title": "All local filesystems are within disk capacity thresholds",
+      "significance": "Every real local filesystem has enough free space for normal operation.",
+      "plain_english": "All real local drives and partitions have enough free space.",
+      "diagnostics": [
+        "df -hT -x tmpfs -x devtmpfs -x squashfs",
+        "knownstate health --full"
+      ]
+    },
+    "KNOWNSTATE_INODE_MOUNT_WARN": {
+      "category": "storage",
+      "default_severity": "WARN",
+      "title": "Filesystem {MOUNT} inode usage exceeds warning threshold",
+      "significance": "A non-root local filesystem is using many inodes; no new files can be created when the inode table is full even if free bytes remain.",
+      "plain_english": "The drive or partition mounted at `{MOUNT}` is running low on file slots. Remove lots of tiny or temporary files there soon.",
+      "diagnostics": [
+        "df -PiT {MOUNT}",
+        "sudo find {MOUNT} -xdev -type f -printf '%h\\n' | sort | uniq -c | sort -nr | head -n 15",
+        "knownstate health --full"
+      ]
+    },
+    "KNOWNSTATE_INODE_MOUNT_CRITICAL": {
+      "category": "storage",
+      "default_severity": "CRITICAL",
+      "title": "Filesystem {MOUNT} inode usage is critically high",
+      "significance": "A non-root local filesystem is almost out of inodes, so new files cannot be created even when disk space remains.",
+      "plain_english": "The drive or partition mounted at `{MOUNT}` is almost out of file slots. Delete unneeded tiny or temporary files there now.",
+      "diagnostics": [
+        "df -PiT {MOUNT}",
+        "sudo find {MOUNT} -xdev -type f -printf '%h\\n' | sort | uniq -c | sort -nr | head -n 15",
+        "knownstate health --full"
+      ]
+    },
+    "KNOWNSTATE_INODE_MOUNTS_OK": {
+      "category": "storage",
+      "default_severity": "PASS",
+      "title": "All local filesystems are within inode thresholds",
+      "significance": "Every real local filesystem has enough free inodes for normal operation.",
+      "plain_english": "All real local drives and partitions have enough file slots left.",
+      "diagnostics": [
+        "df -PiT -x tmpfs -x devtmpfs -x squashfs",
+        "knownstate health --full"
+      ]
+    },
+    "KNOWNSTATE_PSI_PRESSURE": {
+      "category": "system",
+      "default_severity": "WARN",
+      "title": "System resource pressure is elevated",
+      "significance": "Sustained Pressure Stall Information (PSI) stalls show tasks waiting for CPU, memory, or I/O and can signal contention or thrashing.",
+      "plain_english": "Programs are waiting for CPU time, memory, or disk input/output. Check what is busy if the system feels slow.",
+      "diagnostics": [
+        "cat /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io",
+        "knownstate health --full"
+      ]
+    },
+    "KNOWNSTATE_PSI_OK": {
+      "category": "system",
+      "default_severity": "PASS",
+      "title": "System resource pressure is normal",
+      "significance": "CPU, memory, and I/O pressure averages are below the configured warning thresholds.",
+      "plain_english": "Programs are not waiting much for CPU time, memory, or disk input/output.",
+      "diagnostics": [
+        "cat /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io"
+      ]
+    },
+    "KNOWNSTATE_PSI_UNAVAILABLE": {
+      "category": "system",
+      "default_severity": "INFO",
+      "title": "Pressure Stall Information is unavailable",
+      "significance": "The kernel does not expose /proc/pressure or the files cannot be read, so the optional PSI check is skipped.",
+      "plain_english": "This kernel does not provide resource pressure feedback, so this optional extra check was skipped. This is not an error.",
+      "diagnostics": [
+        "uname -r",
+        "ls /proc/pressure 2>/dev/null",
+        "knownstate health --full"
+      ]
+    },
+    "KNOWNSTATE_NET_LISTENERS_BASELINE": {
+      "category": "network",
+      "default_severity": "INFO",
+      "title": "External network listener baseline initialized",
+      "significance": "Knownstate recorded the current externally bound TCP/UDP listeners so later runs can detect new ones.",
+      "plain_english": "Knownstate recorded the programs that accept network connections from other machines. Later runs can spot new ones.",
+      "diagnostics": [
+        "ss -tulnp",
+        "knownstate network"
+      ]
+    },
+    "KNOWNSTATE_NET_NEW_LISTENER": {
+      "category": "network",
+      "default_severity": "NOTICE",
+      "title": "New external network listener detected since baseline",
+      "significance": "A TCP/UDP listener bound to a non-loopback address appeared since the last network baseline snapshot.",
+      "plain_english": "A program started accepting network connections from other machines since the last snapshot. Check that this service is expected and protected.",
+      "diagnostics": [
+        "ss -tulnp",
+        "knownstate network",
+        "knownstate changes"
+      ]
+    },
+    "KNOWNSTATE_NET_LISTENERS_OK": {
+      "category": "network",
+      "default_severity": "PASS",
+      "title": "No new external network listeners detected",
+      "significance": "The externally bound TCP/UDP listener set matches the previous network baseline snapshot.",
+      "plain_english": "The list of programs accepting network connections from other machines matches the previous snapshot.",
+      "diagnostics": [
+        "ss -tulnp",
+        "knownstate network"
+      ]
+    },
+    "KNOWNSTATE_SECURITY_AUTO_UPGRADES_OK": {
+      "category": "security",
+      "default_severity": "PASS",
+      "title": "Automatic security updates are enabled",
+      "significance": "/etc/apt/apt.conf.d/20auto-upgrades enables periodic package list updates and unattended upgrades.",
+      "plain_english": "/etc/apt/apt.conf.d/20auto-upgrades turns on periodic updates and unattended upgrades.",
+      "diagnostics": [
+        "cat /etc/apt/apt.conf.d/20auto-upgrades"
+      ]
+    },
+    "KNOWNSTATE_SECURITY_AUTO_UPGRADES_DISABLED": {
+      "category": "security",
+      "default_severity": "NOTICE",
+      "title": "Automatic security updates are not enabled",
+      "significance": "Without unattended-upgrades enabled in 20auto-upgrades, security fixes can wait until someone installs them manually.",
+      "plain_english": "This computer is not set to install updates automatically. Turn on unattended upgrades so important security fixes are installed soon.",
+      "diagnostics": [
+        "cat /etc/apt/apt.conf.d/20auto-upgrades 2>/dev/null",
+        "systemctl status unattended-upgrades --no-pager",
+        "knownstate security --full"
+      ]
+    },
+    "KNOWNSTATE_SECURITY_BACKUP_NOT_CONFIGURED": {
+      "category": "security",
+      "default_severity": "INFO",
+      "title": "Backup directory is not configured",
+      "significance": "BACKUP_EXPECT_DIR is empty, so Knownstate cannot check the age of recent backup archives.",
+      "plain_english": "Knownstate was not told where backups are kept, so the backup age check was skipped. Set BACKUP_EXPECT_DIR in config/local.conf to enable it.",
+      "diagnostics": [
+        "grep -n BACKUP_EXPECT_DIR config/settings.conf config/local.conf 2>/dev/null",
+        "knownstate security --full"
+      ]
+    },
+    "KNOWNSTATE_SECURITY_BACKUP_FRESH": {
+      "category": "security",
+      "default_severity": "PASS",
+      "title": "Newest backup archive is recent",
+      "significance": "A backup archive newer than BACKUP_MAX_AGE_DAYS exists in BACKUP_EXPECT_DIR.",
+      "plain_english": "A recent backup archive was found in the configured backup folder. Keep making backups on a regular schedule.",
+      "diagnostics": [
+        "knownstate security --full"
+      ]
+    },
+    "KNOWNSTATE_SECURITY_BACKUP_STALE": {
+      "category": "security",
+      "default_severity": "NOTICE",
+      "title": "Newest backup archive is stale",
+      "significance": "The newest archive in BACKUP_EXPECT_DIR is older than BACKUP_MAX_AGE_DAYS, so recent data may be unprotected.",
+      "plain_english": "The newest backup in the configured folder is older than expected. Create a fresh backup soon.",
+      "diagnostics": [
+        "knownstate security --full",
+        "knownstate backup --help"
+      ]
+    },
+    "KNOWNSTATE_SECURITY_BACKUP_MISSING": {
+      "category": "security",
+      "default_severity": "NOTICE",
+      "title": "No backup archives found in configured directory",
+      "significance": "BACKUP_EXPECT_DIR is configured but has no readable backup archive files.",
+      "plain_english": "The configured backup folder has no backup archives yet, or it cannot be read. Check the folder path and create a backup soon.",
+      "diagnostics": [
+        "knownstate security --full",
+        "knownstate backup --help"
       ]
     },
     "KNOWNSTATE_OVERVIEW_MODULE_FAILED": {

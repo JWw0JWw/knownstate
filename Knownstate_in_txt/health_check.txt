@@ -15,7 +15,7 @@ KNOWNSTATE_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 
 source "$KNOWNSTATE_ROOT/lib/common.sh"
 
-KNOWNSTATE_CONFIG="$KNOWNSTATE_ROOT/config/settings.conf"
+KNOWNSTATE_CONFIG="${KNOWNSTATE_SETTINGS_FILE:-$KNOWNSTATE_ROOT/config/settings.conf}"
 knownstate_source_settings "$KNOWNSTATE_CONFIG"
 
 DISK_WARN_PERCENT="${DISK_WARN_PERCENT:-80}"
@@ -25,17 +25,15 @@ INODE_CRIT_PERCENT="${INODE_CRIT_PERCENT:-90}"
 MEM_WARN_PERCENT="${MEM_WARN_PERCENT:-85}"
 MEM_CRIT_PERCENT="${MEM_CRIT_PERCENT:-95}"
 SWAP_WARN_PERCENT="${SWAP_WARN_PERCENT:-50}"
-
-# Tests source this module to exercise helpers without a full audit run.
-if [[ -n "${KNOWNSTATE_HEALTH_NO_AUTORUN:-}" ]]; then
-    return 0 2>/dev/null || exit 0
-fi
-
-knownstate_parse_report_args "health" \
-    "knownstate health [--json|--full|--quiet] [--notify]" "" "$@"
-
-# Start findings only after flags validate so invalid usage leaks nothing.
-init_findings "health"
+MOUNT_IGNORE_PATTERNS="${MOUNT_IGNORE_PATTERNS:-/snap/*}"
+PSI_CPU_WARN_AVG10="${PSI_CPU_WARN_AVG10:-20}"
+PSI_CPU_WARN_AVG60="${PSI_CPU_WARN_AVG60:-10}"
+PSI_MEMORY_WARN_AVG10="${PSI_MEMORY_WARN_AVG10:-10}"
+PSI_MEMORY_WARN_AVG60="${PSI_MEMORY_WARN_AVG60:-5}"
+PSI_IO_WARN_AVG10="${PSI_IO_WARN_AVG10:-20}"
+PSI_IO_WARN_AVG60="${PSI_IO_WARN_AVG60:-10}"
+REBOOT_REQUIRED_FILE="${KNOWNSTATE_REBOOT_REQUIRED_FILE:-/var/run/reboot-required}"
+REBOOT_PKGS_FILE="${KNOWNSTATE_REBOOT_PKGS_FILE:-/var/run/reboot-required.pkgs}"
 
 # ------------------------------------------------------------
 # System identity & uptime
@@ -51,72 +49,209 @@ check_system_info() {
 }
 
 # ------------------------------------------------------------
-# Root disk space
+# Local filesystem capacity helpers & all-mount checks
+# ------------------------------------------------------------
+
+is_pseudo_fstype() {
+    local fstype="$1" source="$2"
+    if [[ -z "$fstype" ]]; then
+        case "$source" in
+            tmpfs|devtmpfs|squashfs|iso9660|overlay|proc|sysfs|none|udev|devpts)
+                return 0
+                ;;
+        esac
+        return 1
+    fi
+    case "$fstype" in
+        tmpfs|devtmpfs|squashfs|iso9660|overlay|proc|sysfs|devpts|cgroup|cgroup2|\
+        pstore|securityfs|debugfs|tracefs|configfs|fusectl|autofs|mqueue|\
+        hugetlbfs|binfmt_misc|efivarfs|rpc_pipefs|nsfs|ramfs|nfs|nfs4|cifs|\
+        smb3|smbfs|sshfs|fuse.sshfs|fuse.gvfsd-fuse|fuse.portal)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+mount_is_ignored() {
+    local mountpoint="$1" pattern
+    local -a patterns=()
+    read -r -a patterns <<< "${MOUNT_IGNORE_PATTERNS//:/ }"
+    for pattern in "${patterns[@]}"; do
+        [[ -n "$pattern" ]] || continue
+        case "$mountpoint" in
+            $pattern) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# Both df modes share the same columns: fs, type, three counters, use%, mount.
+collect_capacity_rows() {
+    local mode="${1:-disk}" output fs fstype num1 num2 num3 capacity mountpoint
+
+    if [[ "$mode" == "inode" ]]; then
+        output=$(df -P -T -i 2>/dev/null) || output=""
+    else
+        output=$(df -P -T 2>/dev/null) || output=""
+    fi
+    [[ -n "$output" ]] || return 1
+
+    while read -r fs fstype num1 num2 num3 capacity mountpoint; do
+        [[ "$fs" == "Filesystem" || -z "$fs" || -z "$mountpoint" ]] && continue
+        capacity="${capacity%\%}"
+        [[ "$capacity" =~ ^[0-9]+$ ]] || continue
+        printf '%s\t%s\t%s\t%s\n' "$fstype" "$mountpoint" "$capacity" "$fs"
+    done <<< "$output"
+}
+
+# ------------------------------------------------------------
+# Root & all-mount disk space
 # ------------------------------------------------------------
 
 check_disk_space() {
-    section "Root Filesystem Capacity"
+    section "Filesystem Capacity"
 
-    local usage_raw
-    usage_raw=$(df -P / 2>/dev/null | awk 'NR==2 {gsub("%","",$5); print $5}')
+    local rows="" root_usage="" root_ok=1
+    rows=$(collect_capacity_rows disk) || rows=""
 
-    if [[ -z "$usage_raw" || ! "$usage_raw" =~ ^[0-9]+$ ]]; then
+    local fstype mountpoint capacity source
+    while IFS=$'\t' read -r fstype mountpoint capacity source; do
+        if [[ "$mountpoint" == "/" ]]; then
+            root_usage="$capacity"
+            break
+        fi
+    done <<< "$rows"
+
+    if [[ -z "$root_usage" || ! "$root_usage" =~ ^[0-9]+$ ]]; then
         error "Unable to determine root filesystem usage."
         record_finding "CRITICAL" "KNOWNSTATE_DISK_SPACE_UNKNOWN" \
             "Unable to determine root filesystem usage" "" ""
-        return
+        root_ok=0
+    else
+        info "Root (/) disk usage: ${root_usage}% (Warn: ${DISK_WARN_PERCENT}%, Crit: ${DISK_CRIT_PERCENT}%)"
+
+        if (( root_usage >= DISK_CRIT_PERCENT )); then
+            error "Root filesystem usage is critical (${root_usage}%)."
+            record_finding "CRITICAL" "KNOWNSTATE_DISK_SPACE_CRITICAL" \
+                "Root filesystem usage is ${root_usage}% (threshold ${DISK_CRIT_PERCENT}%)" \
+                "df -P -T reported / at ${root_usage}%" ""
+            root_ok=0
+        elif (( root_usage >= DISK_WARN_PERCENT )); then
+            warning "Root filesystem usage is elevated (${root_usage}%)."
+            record_finding "WARN" "KNOWNSTATE_DISK_SPACE_HIGH" \
+                "Root filesystem usage is ${root_usage}% (threshold ${DISK_WARN_PERCENT}%)" \
+                "df -P -T reported / at ${root_usage}%" ""
+            root_ok=0
+        else
+            success "Root filesystem capacity is healthy (${root_usage}% used)."
+            record_finding "PASS" "KNOWNSTATE_DISK_SPACE_OK" \
+                "Root filesystem usage is ${root_usage}%" "" ""
+        fi
     fi
 
-    info "Root (/) disk usage: ${usage_raw}% (Warn: ${DISK_WARN_PERCENT}%, Crit: ${DISK_CRIT_PERCENT}%)"
+    local checked_mounts=0 mount_issues=0
+    while IFS=$'\t' read -r fstype mountpoint capacity source; do
+        [[ -z "$mountpoint" || "$mountpoint" == "/" ]] && continue
+        if is_pseudo_fstype "$fstype" "$source" || mount_is_ignored "$mountpoint"; then
+            continue
+        fi
+        (( checked_mounts += 1 ))
+        info "Filesystem ${mountpoint} disk usage: ${capacity}% (Warn: ${DISK_WARN_PERCENT}%, Crit: ${DISK_CRIT_PERCENT}%)"
+        if (( capacity >= DISK_CRIT_PERCENT )); then
+            error "Filesystem ${mountpoint} usage is critical (${capacity}%)."
+            record_finding "CRITICAL" "KNOWNSTATE_DISK_MOUNT_CRITICAL" \
+                "Filesystem ${mountpoint} usage is ${capacity}% (threshold ${DISK_CRIT_PERCENT}%)" \
+                "df -P -T reported ${mountpoint} at ${capacity}%" "MOUNT=${mountpoint}"
+            mount_issues=1
+        elif (( capacity >= DISK_WARN_PERCENT )); then
+            warning "Filesystem ${mountpoint} usage is elevated (${capacity}%)."
+            record_finding "WARN" "KNOWNSTATE_DISK_MOUNT_WARN" \
+                "Filesystem ${mountpoint} usage is ${capacity}% (threshold ${DISK_WARN_PERCENT}%)" \
+                "df -P -T reported ${mountpoint} at ${capacity}%" "MOUNT=${mountpoint}"
+            mount_issues=1
+        fi
+    done <<< "$rows"
 
-    if (( usage_raw >= DISK_CRIT_PERCENT )); then
-        error "Root filesystem usage is critical (${usage_raw}%)."
-        record_finding "CRITICAL" "KNOWNSTATE_DISK_SPACE_CRITICAL" \
-            "Root filesystem usage is ${usage_raw}% (threshold ${DISK_CRIT_PERCENT}%)" \
-            "df -P / reported ${usage_raw}%" ""
-    elif (( usage_raw >= DISK_WARN_PERCENT )); then
-        warning "Root filesystem usage is elevated (${usage_raw}%)."
-        record_finding "WARN" "KNOWNSTATE_DISK_SPACE_HIGH" \
-            "Root filesystem usage is ${usage_raw}% (threshold ${DISK_WARN_PERCENT}%)" \
-            "df -P / reported ${usage_raw}%" ""
-    else
-        success "Root filesystem capacity is healthy (${usage_raw}% used)."
-        record_finding "PASS" "KNOWNSTATE_DISK_SPACE_OK" \
-            "Root filesystem usage is ${usage_raw}%" "" ""
+    if (( root_ok == 1 && mount_issues == 0 )); then
+        success "All real local filesystems are within disk capacity thresholds."
+        record_finding "PASS" "KNOWNSTATE_DISK_MOUNTS_OK" \
+            "All real local filesystems are within disk capacity thresholds" \
+            "df -P -T checked $((checked_mounts + 1)) local mount(s)" ""
     fi
 }
 
 # ------------------------------------------------------------
-# Root inode usage
+# Root & all-mount inode usage
 # ------------------------------------------------------------
 
 check_inodes() {
     section "Filesystem Inode Usage"
 
-    local inode_raw
-    inode_raw=$(df -Pi / 2>/dev/null | awk 'NR==2 {gsub("%","",$5); print $5}')
+    local rows="" inode_raw="" root_ok=1
+    rows=$(collect_capacity_rows inode) || rows=""
+
+    local fstype mountpoint capacity source
+    while IFS=$'\t' read -r fstype mountpoint capacity source; do
+        if [[ "$mountpoint" == "/" ]]; then
+            inode_raw="$capacity"
+            break
+        fi
+    done <<< "$rows"
 
     if [[ -z "$inode_raw" || ! "$inode_raw" =~ ^[0-9]+$ ]]; then
         info "Inode percentage unavailable for root filesystem."
-        return
+        root_ok=0
+    else
+        info "Root (/) inode usage: ${inode_raw}%"
+
+        if (( inode_raw >= INODE_CRIT_PERCENT )); then
+            error "Root inode usage is critical (${inode_raw}%)."
+            record_finding "CRITICAL" "KNOWNSTATE_INODE_CRITICAL" \
+                "Root inode usage is ${inode_raw}% (threshold ${INODE_CRIT_PERCENT}%)" \
+                "df -P -T -i reported / at ${inode_raw}%" ""
+            root_ok=0
+        elif (( inode_raw >= INODE_WARN_PERCENT )); then
+            warning "Root inode usage is elevated (${inode_raw}%)."
+            record_finding "WARN" "KNOWNSTATE_INODE_HIGH" \
+                "Root inode usage is ${inode_raw}% (threshold ${INODE_WARN_PERCENT}%)" \
+                "df -P -T -i reported / at ${inode_raw}%" ""
+            root_ok=0
+        else
+            success "Filesystem inode usage is healthy (${inode_raw}% used)."
+            record_finding "PASS" "KNOWNSTATE_INODE_OK" \
+                "Root inode usage is ${inode_raw}%" "" ""
+        fi
     fi
 
-    info "Root (/) inode usage: ${inode_raw}%"
+    local checked_mounts=0 mount_issues=0
+    while IFS=$'\t' read -r fstype mountpoint capacity source; do
+        [[ -z "$mountpoint" || "$mountpoint" == "/" ]] && continue
+        if is_pseudo_fstype "$fstype" "$source" || mount_is_ignored "$mountpoint"; then
+            continue
+        fi
+        (( checked_mounts += 1 ))
+        info "Filesystem ${mountpoint} inode usage: ${capacity}% (Warn: ${INODE_WARN_PERCENT}%, Crit: ${INODE_CRIT_PERCENT}%)"
+        if (( capacity >= INODE_CRIT_PERCENT )); then
+            error "Filesystem ${mountpoint} inode usage is critical (${capacity}%)."
+            record_finding "CRITICAL" "KNOWNSTATE_INODE_MOUNT_CRITICAL" \
+                "Filesystem ${mountpoint} inode usage is ${capacity}% (threshold ${INODE_CRIT_PERCENT}%)" \
+                "df -P -T -i reported ${mountpoint} at ${capacity}%" "MOUNT=${mountpoint}"
+            mount_issues=1
+        elif (( capacity >= INODE_WARN_PERCENT )); then
+            warning "Filesystem ${mountpoint} inode usage is elevated (${capacity}%)."
+            record_finding "WARN" "KNOWNSTATE_INODE_MOUNT_WARN" \
+                "Filesystem ${mountpoint} inode usage is ${capacity}% (threshold ${INODE_WARN_PERCENT}%)" \
+                "df -P -T -i reported ${mountpoint} at ${capacity}%" "MOUNT=${mountpoint}"
+            mount_issues=1
+        fi
+    done <<< "$rows"
 
-    if (( inode_raw >= INODE_CRIT_PERCENT )); then
-        error "Root inode usage is critical (${inode_raw}%)."
-        record_finding "CRITICAL" "KNOWNSTATE_INODE_CRITICAL" \
-            "Root inode usage is ${inode_raw}% (threshold ${INODE_CRIT_PERCENT}%)" \
-            "df -Pi / reported ${inode_raw}%" ""
-    elif (( inode_raw >= INODE_WARN_PERCENT )); then
-        warning "Root inode usage is elevated (${inode_raw}%)."
-        record_finding "WARN" "KNOWNSTATE_INODE_HIGH" \
-            "Root inode usage is ${inode_raw}% (threshold ${INODE_WARN_PERCENT}%)" \
-            "df -Pi / reported ${inode_raw}%" ""
-    else
-        success "Filesystem inode usage is healthy (${inode_raw}% used)."
-        record_finding "PASS" "KNOWNSTATE_INODE_OK" \
-            "Root inode usage is ${inode_raw}%" "" ""
+    if (( root_ok == 1 && mount_issues == 0 )); then
+        success "All real local filesystems are within inode thresholds."
+        record_finding "PASS" "KNOWNSTATE_INODE_MOUNTS_OK" \
+            "All real local filesystems are within inode thresholds" \
+            "df -P -T -i checked $((checked_mounts + 1)) local mount(s)" ""
     fi
 }
 
@@ -172,6 +307,56 @@ check_memory() {
         fi
     else
         info "No active swap space configured."
+    fi
+}
+
+# ------------------------------------------------------------
+# Pressure Stall Information (PSI)
+# ------------------------------------------------------------
+
+check_psi_pressure() {
+    section "Pressure Stall Information (PSI)"
+
+    local psi_dir="${KNOWNSTATE_PROC_PRESSURE_DIR:-/proc/pressure}"
+    local -a resources=(cpu memory io)
+    local resource file avg10 avg60 warn10 warn60 readable=0 issues=0
+
+    for resource in "${resources[@]}"; do
+        file="$psi_dir/$resource"
+        [[ -r "$file" ]] || continue
+        avg10=$(awk '$1 == "some" { for (i = 1; i <= NF; i++) if ($i ~ /^avg10=/) { sub(/^avg10=/, "", $i); print $i; exit } }' "$file" 2>/dev/null || true)
+        avg60=$(awk '$1 == "some" { for (i = 1; i <= NF; i++) if ($i ~ /^avg60=/) { sub(/^avg60=/, "", $i); print $i; exit } }' "$file" 2>/dev/null || true)
+        [[ -n "$avg10" && -n "$avg60" ]] || continue
+        readable=1
+
+        case "$resource" in
+            cpu) warn10="$PSI_CPU_WARN_AVG10"; warn60="$PSI_CPU_WARN_AVG60" ;;
+            memory) warn10="$PSI_MEMORY_WARN_AVG10"; warn60="$PSI_MEMORY_WARN_AVG60" ;;
+            io) warn10="$PSI_IO_WARN_AVG10"; warn60="$PSI_IO_WARN_AVG60" ;;
+            *) warn10=100; warn60=100 ;;
+        esac
+
+        info "PSI ${resource}: avg10=${avg10}%, avg60=${avg60}% (Warn: avg10>=${warn10}%, avg60>=${warn60}%)"
+        if awk -v a10="$avg10" -v a60="$avg60" -v t10="$warn10" -v t60="$warn60" \
+            'BEGIN { exit !((a10 + 0) >= (t10 + 0) || (a60 + 0) >= (t60 + 0)) }'; then
+            warning "PSI ${resource} pressure is elevated (avg10=${avg10}%, avg60=${avg60}%)."
+            record_finding "WARN" "KNOWNSTATE_PSI_PRESSURE" \
+                "PSI ${resource} pressure is elevated (avg10=${avg10}%, avg60=${avg60}%)" \
+                "${file}: avg10 threshold ${warn10}%, avg60 threshold ${warn60}%" ""
+            issues=1
+        fi
+    done
+
+    if (( readable == 0 )); then
+        info "Pressure Stall Information is unavailable on this kernel."
+        record_finding "INFO" "KNOWNSTATE_PSI_UNAVAILABLE" \
+            "Pressure Stall Information is unavailable on this kernel" \
+            "Checked ${psi_dir}/{cpu,memory,io}" ""
+    elif (( issues == 0 )); then
+        success "CPU, memory, and I/O pressure are within configured thresholds."
+        record_finding "PASS" "KNOWNSTATE_PSI_OK" \
+            "CPU, memory, and I/O pressure are within configured thresholds" \
+            "Checked ${psi_dir}/{cpu,memory,io}" ""
     fi
 }
 
@@ -236,11 +421,21 @@ check_services() {
 check_reboot_status() {
     section "Reboot Status"
 
-    if [[ -f /var/run/reboot-required ]]; then
-        notice "System reboot is required to apply pending updates."
+    local reboot_required_file="${KNOWNSTATE_REBOOT_REQUIRED_FILE:-$REBOOT_REQUIRED_FILE}"
+    local reboot_pkgs_file="${KNOWNSTATE_REBOOT_PKGS_FILE:-$REBOOT_PKGS_FILE}"
+    if [[ -f "$reboot_required_file" ]]; then
+        local pkg_list="" message="System reboot required to apply updates"
+        local evidence="${reboot_required_file} exists"
+        if [[ -r "$reboot_pkgs_file" ]]; then
+            pkg_list=$(awk 'NF { gsub(/^[ \t]+|[ \t]+$/, ""); if (!seen[$0]++) { out = out ? out ", " $0 : $0 } } END { print out }' "$reboot_pkgs_file" 2>/dev/null || true)
+        fi
+        if [[ -n "$pkg_list" ]]; then
+            message="${message} (packages: ${pkg_list})"
+            evidence="${evidence}; ${reboot_pkgs_file}: ${pkg_list}"
+        fi
+        notice "${message}."
         record_finding "NOTICE" "KNOWNSTATE_REBOOT_REQUIRED" \
-            "System reboot required to apply updates" \
-            "/var/run/reboot-required exists" ""
+            "$message" "$evidence" ""
     else
         success "No pending system reboot required."
         record_finding "PASS" "KNOWNSTATE_REBOOT_NOT_REQUIRED" \
@@ -299,10 +494,22 @@ run_health_audit() {
     check_disk_space
     check_inodes
     check_memory
+    check_psi_pressure
     check_resource_pressure
     check_services
     check_reboot_status
 }
+
+# Tests source this module to exercise helpers without a full audit run.
+if [[ -n "${KNOWNSTATE_HEALTH_NO_AUTORUN:-}" ]]; then
+    return 0 2>/dev/null || exit 0
+fi
+
+knownstate_parse_report_args "health" \
+    "knownstate health [--json|--full|--quiet] [--notify]" "" "$@"
+
+# Start findings only after flags validate so invalid usage leaks nothing.
+init_findings "health"
 
 knownstate_finish_report_module "health" "KNOWNSTATE SYSTEM HEALTH AUDIT" \
     run_health_audit "knownstate health --full"

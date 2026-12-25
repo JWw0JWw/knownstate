@@ -213,6 +213,9 @@ check_configuration_values() {
         INODE_WARN_PERCENT INODE_CRIT_PERCENT
         MEM_WARN_PERCENT MEM_CRIT_PERCENT
         SWAP_WARN_PERCENT
+        PSI_CPU_WARN_AVG10 PSI_CPU_WARN_AVG60
+        PSI_MEMORY_WARN_AVG10 PSI_MEMORY_WARN_AVG60
+        PSI_IO_WARN_AVG10 PSI_IO_WARN_AVG60
     )
     local -a max_report_keys=(
         MAX_REPORTS_OVERVIEW MAX_REPORTS_HEALTH MAX_REPORTS_BOOT
@@ -221,7 +224,8 @@ check_configuration_values() {
         MAX_REPORTS_MAINTENANCE MAX_REPORTS_DUPLICATES
     )
     local -a non_negative_keys=(
-        BOOT_WARN_SECONDS REPORT_RETENTION_DAYS "${max_report_keys[@]}"
+        BOOT_WARN_SECONDS REPORT_RETENTION_DAYS BACKUP_MAX_AGE_DAYS
+        "${max_report_keys[@]}"
     )
     local -a integer_keys=(
         "${percent_keys[@]}" TEMP_WARN_C TEMP_CRIT_C

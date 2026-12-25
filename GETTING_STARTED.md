@@ -27,14 +27,20 @@ will do and ask for your confirmation first.
 
 Small problems are easier to fix early. Knownstate looks for:
 
-- **Low disk space** — full disks can stop updates, apps, and backups.
+- **Low disk space** — full disks can stop updates, apps, and backups on any
+  of your real local drives, not just the main system drive.
 - **Drive health and high temperatures** — SMART drive warnings and hot CPUs
   can signal hardware trouble before a failure.
+- **Memory and I/O pressure** — PSI readings show when the system is waiting on
+  CPU, memory, or disk time instead of just reporting raw usage percentages.
 - **Boot errors** — repeated startup problems or failed background services.
 - **Leftover update caches** — downloaded package files that take up space and
   can be cleaned safely.
-- **Unexpected system changes** — new startup services, changed security
-  settings, or pending security updates.
+- **Unexpected system changes** — new startup services, login autostart entries,
+  user timers, new network listeners, changed security settings, or pending
+  security updates.
+- **Updates and backups** — whether automatic security updates are enabled and
+  whether your newest backup archive is recent.
 
 You get a short summary first. If something needs attention, Knownstate shows
 a stable finding ID (a name like `KNOWNSTATE_APT_CACHE_LARGE`) that you can
@@ -211,6 +217,26 @@ tokens such as `<USER>`, `<HOME>`, `<HOST>`, `<IP_1>`, and `<UUID_1>`. Read
 `MANIFEST.txt` inside the archive before you attach it to an Issue or
 Discussion. Add `--output PATH` to choose another file name. It never asks for
 `sudo` and never changes your system.
+
+## Extra Checks & Settings You Can Use
+
+Everyday audits are still read-only, and these newer checks run automatically:
+
+- **All local drives:** disk and inode checks cover every real local filesystem.
+  CD images and squashfs/installed snap mounts are skipped, and you can add your
+  own skip patterns with `MOUNT_IGNORE_PATTERNS` in `config/local.conf`.
+- **Pressure and reboots:** CPU, memory, and I/O pressure thresholds live in
+  `PSI_*_WARN_AVG10` / `PSI_*_WARN_AVG60`; when a reboot is pending, the notice
+  names the packages from `/var/run/reboot-required.pkgs`.
+- **Network and startup drift:** the first `network`/`changes` run records a
+  baseline in `snapshots/`; later new externally reachable listeners and new
+  `~/.config/autostart/*.desktop` entries or user timers are reported.
+- **Automatic updates and backups:** `security` checks
+  `/etc/apt/apt.conf.d/20auto-upgrades` and, when you set
+  `BACKUP_EXPECT_DIR="/path/to/your/backups"` and `BACKUP_MAX_AGE_DAYS=7` in
+  `config/local.conf`, reports a notice when the newest backup archive is too
+  old. When `BACKUP_EXPECT_DIR` is empty, that check says `INFO` and skips
+  itself.
 
 ## See What's New & Update Knownstate
 

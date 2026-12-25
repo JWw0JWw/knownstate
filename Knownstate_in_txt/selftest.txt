@@ -4150,6 +4150,497 @@ PY
 }
 
 # ------------------------------------------------------------
+# 32. v0.9.0 Milestone 4 — Speedups, All-Mount Health & Audits
+# ------------------------------------------------------------
+
+test_v090_speed_and_audits() {
+    section "32. v0.9.0 Speedups, All-Mount Health & Audits"
+
+    local sandbox status output probe
+    sandbox=$(mktemp -d "/tmp/knownstate_speed_audits.XXXXXX")
+    mkdir -p "$sandbox/settings" "$sandbox/dfbin" "$sandbox/netbin" \
+        "$sandbox/pkgbin" "$sandbox/sysbin" "$sandbox/dupbin"
+
+    # All new settings are tracked, and doctor validates the new keys.
+    local missing_keys="" key
+    for key in MOUNT_IGNORE_PATTERNS PSI_CPU_WARN_AVG10 PSI_CPU_WARN_AVG60 \
+        PSI_MEMORY_WARN_AVG10 PSI_MEMORY_WARN_AVG60 PSI_IO_WARN_AVG10 \
+        PSI_IO_WARN_AVG60 BACKUP_EXPECT_DIR BACKUP_MAX_AGE_DAYS; do
+        grep -q "^${key}=" "$KNOWNSTATE_ROOT/config/settings.conf" \
+            || missing_keys+="$key "
+    done
+    if [[ -z "$missing_keys" ]]; then
+        record_pass "settings.conf defines MOUNT, PSI, and BACKUP settings"
+    else
+        record_fail "settings.conf is missing: $missing_keys"
+    fi
+
+    cp "$KNOWNSTATE_ROOT/config/settings.conf" "$sandbox/settings/settings.conf"
+    cat > "$sandbox/settings/local.conf" <<'EOF'
+PSI_CPU_WARN_AVG10=150
+PSI_IO_WARN_AVG60=abc
+BACKUP_MAX_AGE_DAYS=-1
+EOF
+    status=0
+    output=$(KNOWNSTATE_SETTINGS_FILE="$sandbox/settings/settings.conf" \
+        bash "$KNOWNSTATE_ROOT/modules/doctor/doctor.sh" 2>&1) || status=$?
+    local doctor_missing=""
+    for key in PSI_CPU_WARN_AVG10 PSI_IO_WARN_AVG60 BACKUP_MAX_AGE_DAYS; do
+        grep -q "\[WARN\] Invalid setting.*${key}" <<< "$output" \
+            || doctor_missing+="$key "
+    done
+    if (( status == 0 )) && [[ -z "$doctor_missing" ]] \
+        && [[ "$output" == *"Action needed"* ]]; then
+        record_pass "doctor validates PSI thresholds and backup max age read-only"
+    else
+        record_fail "doctor missed new setting validation: ${doctor_missing:-none} (exit $status)"
+    fi
+
+    # All-mount disk/inode checks filter pseudo/ignored mounts and emit
+    # per-mount WARN/CRITICAL or the new all-healthy PASS findings.
+    cat > "$sandbox/dfbin/df" <<'SH'
+#!/usr/bin/env bash
+if [[ "${FAKE_DF_MODE:-bad}" == "bad" ]]; then
+    if [[ "$*" == *"-i"* ]]; then
+        cat <<'EOF'
+Filesystem Type Inodes IUsed IFree IUse% Mounted on
+/dev/sda2 ext4 100 4 96 4% /
+/dev/sdb1 ext4 100 85 15 85% /data
+/dev/sdc1 ext4 100 95 5 95% /backup
+/dev/loop0 squashfs 0 0 0 - /snap/foo/1
+tmpfs tmpfs 100 0 100 0% /run
+/dev/sdd1 ext4 100 99 1 99% /ignored
+EOF
+    else
+        cat <<'EOF'
+Filesystem Type 1024-blocks Used Available Capacity Mounted on
+/dev/sda2 ext4 100 20 80 20% /
+/dev/sdb1 ext4 100 82 18 82% /data
+/dev/sdc1 ext4 100 92 8 92% /backup
+/dev/loop0 squashfs 100 100 0 100% /snap/foo/1
+tmpfs tmpfs 100 0 100 0% /run
+/dev/sdd1 ext4 100 99 1 99% /ignored
+EOF
+    fi
+else
+    if [[ "$*" == *"-i"* ]]; then
+        cat <<'EOF'
+Filesystem Type Inodes IUsed IFree IUse% Mounted on
+/dev/sda2 ext4 100 10 90 10% /
+/dev/sdb1 ext4 100 20 80 20% /data
+/dev/sdc1 ext4 100 30 70 30% /backup
+/dev/loop0 squashfs 0 0 0 - /snap/foo/1
+tmpfs tmpfs 100 0 100 0% /run
+/dev/sdd1 ext4 100 99 1 99% /ignored
+EOF
+    else
+        cat <<'EOF'
+Filesystem Type 1024-blocks Used Available Capacity Mounted on
+/dev/sda2 ext4 100 20 80 20% /
+/dev/sdb1 ext4 100 30 70 30% /data
+/dev/sdc1 ext4 100 40 60 40% /backup
+/dev/loop0 squashfs 100 100 0 100% /snap/foo/1
+tmpfs tmpfs 100 0 100 0% /run
+/dev/sdd1 ext4 100 99 1 99% /ignored
+EOF
+    fi
+fi
+SH
+    chmod +x "$sandbox/dfbin/df"
+
+    cat > "$sandbox/health_mounts.sh" <<'SH'
+set -o nounset
+set -o pipefail
+export KNOWNSTATE_ROOT="$1"
+export KNOWNSTATE_SETTINGS_FILE="$KNOWNSTATE_ROOT/config/settings.conf"
+source "$KNOWNSTATE_ROOT/lib/common.sh"
+export KNOWNSTATE_HEALTH_NO_AUTORUN=1
+export KNOWNSTATE_SHARED_FINDINGS_FILE="$2"
+source "$KNOWNSTATE_ROOT/modules/health/health_check.sh"
+init_findings health
+MOUNT_IGNORE_PATTERNS="/snap/* /ignored*"
+PATH="$3:$PATH"
+check_disk_space
+check_inodes
+SH
+
+    local health_bad="$sandbox/health_bad.tsv"
+    status=0
+    FAKE_DF_MODE=bad bash "$sandbox/health_mounts.sh" "$KNOWNSTATE_ROOT" \
+        "$health_bad" "$sandbox/dfbin" >/dev/null 2>&1 || status=$?
+    if (( status == 0 )) \
+        && grep -q 'KNOWNSTATE_DISK_MOUNT_WARN.*MOUNT=/data' "$health_bad" \
+        && grep -q 'KNOWNSTATE_DISK_MOUNT_CRITICAL.*MOUNT=/backup' "$health_bad" \
+        && grep -q 'KNOWNSTATE_INODE_MOUNT_WARN.*MOUNT=/data' "$health_bad" \
+        && grep -q 'KNOWNSTATE_INODE_MOUNT_CRITICAL.*MOUNT=/backup' "$health_bad" \
+        && ! grep -q 'MOUNT=/ignored' "$health_bad" \
+        && ! grep -q '/snap/foo' "$health_bad" \
+        && ! grep -q 'KNOWNSTATE_DISK_MOUNTS_OK' "$health_bad" \
+        && ! grep -q 'KNOWNSTATE_INODE_MOUNTS_OK' "$health_bad";
+    then
+        record_pass "all-mount disk/inode checks emit per-mount WARN/CRITICAL and skip pseudo/ignored mounts"
+    else
+        record_fail "all-mount disk/inode per-mount findings or filtering failed"
+    fi
+
+    local health_good="$sandbox/health_good.tsv"
+    status=0
+    FAKE_DF_MODE=good bash "$sandbox/health_mounts.sh" "$KNOWNSTATE_ROOT" \
+        "$health_good" "$sandbox/dfbin" >/dev/null 2>&1 || status=$?
+    if (( status == 0 )) \
+        && grep -q 'PASS.*KNOWNSTATE_DISK_MOUNTS_OK' "$health_good" \
+        && grep -q 'PASS.*KNOWNSTATE_INODE_MOUNTS_OK' "$health_good" \
+        && ! grep -q 'KNOWNSTATE_DISK_MOUNT_' "$health_good" \
+        && ! grep -q 'KNOWNSTATE_INODE_MOUNT_' "$health_good" \
+        && ! grep -q 'MOUNT=/ignored' "$health_good"; then
+        record_pass "all-mount checks emit PASS when every real local mount is healthy"
+    else
+        record_fail "all-mount healthy PASS findings or ignore filtering failed"
+    fi
+
+    # PSI thresholds, unavailable-kernel INFO, and reboot-required packages.
+    cat > "$sandbox/health_psi.sh" <<'SH'
+set -o nounset
+set -o pipefail
+export KNOWNSTATE_ROOT="$1"
+export KNOWNSTATE_SETTINGS_FILE="$KNOWNSTATE_ROOT/config/settings.conf"
+source "$KNOWNSTATE_ROOT/lib/common.sh"
+export KNOWNSTATE_HEALTH_NO_AUTORUN=1
+export KNOWNSTATE_SHARED_FINDINGS_FILE="$2"
+source "$KNOWNSTATE_ROOT/modules/health/health_check.sh"
+init_findings health
+KNOWNSTATE_PROC_PRESSURE_DIR="$3" check_psi_pressure
+KNOWNSTATE_REBOOT_REQUIRED_FILE="$4" KNOWNSTATE_REBOOT_PKGS_FILE="$5" check_reboot_status
+SH
+    mkdir -p "$sandbox/pressure"
+    cat > "$sandbox/pressure/cpu" <<'EOF'
+some avg10=25.00 avg60=1.00 avg300=0.00 total=1000
+full avg10=5.00 avg60=1.00 avg300=0.00 total=500
+EOF
+    for key in memory io; do
+        printf 'some avg10=1.00 avg60=1.00 avg300=1.00 total=10\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' \
+            > "$sandbox/pressure/$key"
+    done
+    : > "$sandbox/reboot-required"
+    printf 'linux-image-6.8.0\nlibc6\nlibc6\n' > "$sandbox/reboot.pkgs"
+    local psi_reboot="$sandbox/psi_reboot.tsv"
+    status=0
+    bash "$sandbox/health_psi.sh" "$KNOWNSTATE_ROOT" "$psi_reboot" \
+        "$sandbox/pressure" "$sandbox/reboot-required" "$sandbox/reboot.pkgs" \
+        >/dev/null 2>&1 || status=$?
+    if (( status == 0 )) \
+        && grep -q 'WARN.*KNOWNSTATE_PSI_PRESSURE.*PSI cpu' "$psi_reboot" \
+        && grep -q 'NOTICE.*KNOWNSTATE_REBOOT_REQUIRED.*linux-image-6.8.0, libc6' "$psi_reboot"; then
+        record_pass "PSI thresholds warn on elevated pressure and reboot notice includes triggering packages"
+    else
+        record_fail "PSI warning or reboot package message failed"
+    fi
+
+    local psi_missing="$sandbox/psi_missing.tsv"
+    status=0
+    bash "$sandbox/health_psi.sh" "$KNOWNSTATE_ROOT" "$psi_missing" \
+        "$sandbox/no-such-pressure" "$sandbox/no-such-reboot" "$sandbox/no-such-pkgs" \
+        >/dev/null 2>&1 || status=$?
+    if (( status == 0 )) \
+        && grep -q 'INFO.*KNOWNSTATE_PSI_UNAVAILABLE' "$psi_missing" \
+        && grep -q 'PASS.*KNOWNSTATE_REBOOT_NOT_REQUIRED' "$psi_missing"; then
+        record_pass "PSI unavailable on older kernels reports INFO cleanly"
+    else
+        record_fail "PSI unavailable INFO or clean reboot state failed"
+    fi
+
+    # Auto-upgrades and backup freshness checks (read-only config, temp archives).
+    cat > "$sandbox/security_checks.sh" <<'SH'
+set -o nounset
+set -o pipefail
+export KNOWNSTATE_ROOT="$1"
+export KNOWNSTATE_SETTINGS_FILE="$KNOWNSTATE_ROOT/config/settings.conf"
+source "$KNOWNSTATE_ROOT/lib/common.sh"
+export KNOWNSTATE_SECURITY_NO_AUTORUN=1
+export KNOWNSTATE_SHARED_FINDINGS_FILE="$2"
+source "$KNOWNSTATE_ROOT/modules/security/security_audit.sh"
+init_findings security
+KNOWNSTATE_AUTO_UPGRADES_FILE="$3" check_auto_upgrades
+KNOWNSTATE_AUTO_UPGRADES_FILE="$4" check_auto_upgrades
+BACKUP_EXPECT_DIR="" check_backup_freshness
+BACKUP_EXPECT_DIR="$5" BACKUP_MAX_AGE_DAYS=7 check_backup_freshness
+BACKUP_EXPECT_DIR="$5/empty" BACKUP_MAX_AGE_DAYS=7 check_backup_freshness
+touch "$5/new.tar.gz"
+BACKUP_EXPECT_DIR="$5" BACKUP_MAX_AGE_DAYS=7 check_backup_freshness
+SH
+    printf 'APT::Periodic::Unattended-Upgrade "1";\n' > "$sandbox/auto-on"
+    printf 'APT::Periodic::Unattended-Upgrade "0";\n' > "$sandbox/auto-off"
+    mkdir -p "$sandbox/backup/empty"
+    touch -d '7 days ago 1 hour ago' "$sandbox/backup/old-backup.tar.gz"
+    local security_findings="$sandbox/security.tsv"
+    status=0
+    bash "$sandbox/security_checks.sh" "$KNOWNSTATE_ROOT" "$security_findings" \
+        "$sandbox/auto-on" "$sandbox/auto-off" "$sandbox/backup" \
+        >/dev/null 2>&1 || status=$?
+    if (( status == 0 )) \
+        && grep -q 'PASS.*KNOWNSTATE_SECURITY_AUTO_UPGRADES_OK' "$security_findings" \
+        && grep -q 'NOTICE.*KNOWNSTATE_SECURITY_AUTO_UPGRADES_DISABLED' "$security_findings" \
+        && grep -q 'INFO.*KNOWNSTATE_SECURITY_BACKUP_NOT_CONFIGURED' "$security_findings" \
+        && grep -q 'NOTICE.*KNOWNSTATE_SECURITY_BACKUP_STALE' "$security_findings" \
+        && grep -q 'NOTICE.*KNOWNSTATE_SECURITY_BACKUP_MISSING' "$security_findings" \
+        && grep -q 'PASS.*KNOWNSTATE_SECURITY_BACKUP_FRESH' "$security_findings"; then
+        record_pass "security audit checks auto-upgrades and backup freshness in all states"
+    else
+        record_fail "security auto-upgrade or backup freshness checks failed"
+    fi
+
+    # Bounded DNS lookup (timeout 5) and external listener drift baseline.
+    cat > "$sandbox/netbin/timeout" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FAKE_TIMEOUT_LOG:-/dev/null}"
+exit 124
+SH
+    cat > "$sandbox/netbin/getent" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+    chmod +x "$sandbox/netbin/timeout" "$sandbox/netbin/getent"
+    cat > "$sandbox/network_checks.sh" <<'SH'
+set -o nounset
+set -o pipefail
+export KNOWNSTATE_ROOT="$1"
+export KNOWNSTATE_SETTINGS_FILE="$KNOWNSTATE_ROOT/config/settings.conf"
+source "$KNOWNSTATE_ROOT/lib/common.sh"
+export KNOWNSTATE_NETWORK_NO_AUTORUN=1
+export KNOWNSTATE_SHARED_FINDINGS_FILE="$2"
+source "$KNOWNSTATE_ROOT/modules/network/network_audit.sh"
+init_findings network
+KNOWNSTATE_RESOLV_CONF="$3" check_dns_resolution
+KNOWNSTATE_SNAPSHOT_DIR="$4" check_listener_drift "$5"
+KNOWNSTATE_SNAPSHOT_DIR="$4" check_listener_drift "$6"
+KNOWNSTATE_SNAPSHOT_DIR="$4" check_listener_drift "$6"
+SH
+    printf 'nameserver 127.0.0.53\n' > "$sandbox/resolv.conf"
+    local sockets_one sockets_two net_findings="$sandbox/network.tsv"
+    sockets_one='tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))'$'\n'
+    sockets_one+='udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:* users:(("resolved",pid=2,fd=4))'
+    sockets_two="$sockets_one"$'\n'
+    sockets_two+='tcp LISTEN 0 4096 0.0.0.0:9999 0.0.0.0:* users:(("nc",pid=7,fd=8))'
+    status=0
+    PATH="$sandbox/netbin:$PATH" FAKE_TIMEOUT_LOG="$sandbox/timeout.log" \
+        bash "$sandbox/network_checks.sh" "$KNOWNSTATE_ROOT" "$net_findings" \
+        "$sandbox/resolv.conf" "$sandbox/net-snap" "$sockets_one" "$sockets_two" \
+        >/dev/null 2>&1 || status=$?
+    if (( status == 0 )) \
+        && grep -qx '5 getent hosts ubuntu.com' "$sandbox/timeout.log" 2>/dev/null \
+        && grep -q 'WARN.*KNOWNSTATE_NET_DNS_FAILED' "$net_findings" \
+        && grep -q 'INFO.*KNOWNSTATE_NET_LISTENERS_BASELINE' "$net_findings" \
+        && grep -q 'NOTICE.*KNOWNSTATE_NET_NEW_LISTENER.*tcp/9999' "$net_findings" \
+        && grep -q 'PASS.*KNOWNSTATE_NET_LISTENERS_OK' "$net_findings" \
+        && python3 - "$sandbox/net-snap/network_baseline.json" <<'PY'
+import json, sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+listeners = data.get("listeners", [])
+ok = (
+    any(item.startswith("tcp/22 0.0.0.0 [sshd]") for item in listeners)
+    and any(item.startswith("tcp/9999 0.0.0.0 [nc]") for item in listeners)
+    and not any("udp/53" in item for item in listeners)
+)
+raise SystemExit(0 if ok else 1)
+PY
+    then
+        record_pass "network audit bounds DNS lookup with timeout 5 and tracks listener drift"
+    else
+        record_fail "DNS timeout finding or external listener drift baseline failed"
+    fi
+
+    # One dpkg-query invocation feeds both database checks and package counting.
+    cat > "$sandbox/pkgbin/dpkg-query" <<'SH'
+#!/usr/bin/env bash
+printf 'call\n' >> "${FAKE_DPKG_LOG:-/dev/null}"
+printf 'install ok installed\tpkg-one\ninstall ok installed\tpkg-two\ndeinstall ok config-files\told-pkg\ninstall reinstreq half-installed\tbroken-pkg\n'
+SH
+    chmod +x "$sandbox/pkgbin/dpkg-query"
+    cat > "$sandbox/package_cache.sh" <<'SH'
+set -o nounset
+set -o pipefail
+export KNOWNSTATE_ROOT="$1"
+export KNOWNSTATE_SETTINGS_FILE="$KNOWNSTATE_ROOT/config/settings.conf"
+source "$KNOWNSTATE_ROOT/lib/common.sh"
+export KNOWNSTATE_PACKAGES_NO_AUTORUN=1
+source "$KNOWNSTATE_ROOT/modules/packages/package_audit.sh"
+count_installed_deb_packages
+printf '\n--\n'
+broken_dpkg_records
+SH
+    probe=""
+    status=0
+    probe=$(PATH="$sandbox/pkgbin:$PATH" FAKE_DPKG_LOG="$sandbox/dpkg.log" \
+        bash "$sandbox/package_cache.sh" "$KNOWNSTATE_ROOT" 2>/dev/null) || status=$?
+    if (( status == 0 )) \
+        && [[ "${probe%%$'\n'*}" == "2" ]] \
+        && [[ "$probe" == *"broken-pkg"* ]] \
+        && [[ "$(wc -l < "$sandbox/dpkg.log")" -eq 1 ]]; then
+        record_pass "package audit reuses one dpkg-query output for counting and database checks"
+    else
+        record_fail "package audit invoked dpkg-query more than once or misread records"
+    fi
+
+    # Duplicate scan preserves exact results while proving the 4 KiB filter.
+    mkdir -p "$sandbox/dup_scan" "$sandbox/dup_reports"
+    python3 - "$sandbox/dup_scan" <<'PY'
+import sys
+from pathlib import Path
+
+directory = Path(sys.argv[1])
+size = 4096
+(directory / "same-a.bin").write_bytes(b"A" * size + b"tail-one")
+(directory / "same-b.bin").write_bytes(b"A" * size + b"tail-one")
+(directory / "prefix-a.bin").write_bytes(b"B" * size + b"tail-one")
+(directory / "prefix-b.bin").write_bytes(b"C" * size + b"tail-two")
+(directory / "tail-a.bin").write_bytes(b"D" * size + b"tail-one")
+(directory / "tail-b.bin").write_bytes(b"D" * size + b"tail-two")
+PY
+    status=0
+    output=$(KNOWNSTATE_REPORTS_DIR="$sandbox/dup_reports" \
+        KNOWNSTATE_NOTIFY_STATE_DIR="$sandbox/dup_notify" \
+        KNOWNSTATE_SNAPSHOT_DIR="$sandbox/dup_snap" \
+        KNOWNSTATE_LOG_FILE="$sandbox/dup.log" \
+        python3 "$KNOWNSTATE_ROOT/modules/storage/duplicate_scan.py" \
+        --scan-dir "$sandbox/dup_scan" --min-size-mib 0 --full 2>&1) || status=$?
+    if (( status == 0 )) \
+        && [[ "$output" == *"Files hashed: 4"* ]] \
+        && [[ "$output" == *"Duplicate groups confirmed: 1"* ]] \
+        && python3 - "$sandbox/dup_reports" <<'PY'
+import csv, sys
+from pathlib import Path
+
+reports = list(Path(sys.argv[1]).glob("duplicates_*.csv"))
+if len(reports) != 1:
+    raise SystemExit(1)
+with reports[0].open(newline="", encoding="utf-8") as handle:
+    rows = list(csv.DictReader(handle))
+names = sorted(Path(row["File Path"]).name for row in rows)
+raise SystemExit(0 if names == ["same-a.bin", "same-b.bin"] else 1)
+PY
+    then
+        record_pass "duplicate scan prefix filter reports only full-hash exact duplicates"
+    else
+        record_fail "duplicate scan prefix filtering or exact output failed (exit $status)"
+    fi
+
+    # Shared $HOME scan feeds large-file and stale-Downloads checks.
+    mkdir -p "$sandbox/storage_home/Downloads"
+    printf 'x%.0s' {1..5000} > "$sandbox/storage_home/large.txt"
+    cp "$sandbox/storage_home/large.txt" "$sandbox/storage_home/Downloads/old.txt"
+    touch -d '30 days ago' "$sandbox/storage_home/Downloads/old.txt"
+    printf 'LARGE_FILE_SIZE="+1k"\nOLD_DOWNLOAD_DAYS=10\n' \
+        > "$sandbox/storage-settings.conf"
+    status=0
+    output=$(HOME="$sandbox/storage_home" \
+        KNOWNSTATE_SETTINGS_FILE="$sandbox/storage-settings.conf" \
+        KNOWNSTATE_REPORTS_DIR="$sandbox/storage_reports" \
+        KNOWNSTATE_NOTIFY_STATE_DIR="$sandbox/storage_notify" \
+        KNOWNSTATE_SNAPSHOT_DIR="$sandbox/storage_snap" \
+        KNOWNSTATE_LOG_FILE="$sandbox/storage.log" \
+        bash "$KNOWNSTATE_ROOT/knownstate" storage --json 2>/dev/null) || status=$?
+    printf '%s' "$output" > "$sandbox/storage.json"
+    if (( status == 0 )) && python3 - "$sandbox/storage.json" <<'PY'
+import json, sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+ids = {finding.get("id"): finding.get("severity") for finding in data.get("findings", [])}
+ok = (
+    ids.get("KNOWNSTATE_LARGE_FILES_FOUND") == "NOTICE"
+    and ids.get("KNOWNSTATE_OLD_DOWNLOADS_FOUND") == "NOTICE"
+)
+raise SystemExit(0 if ok else 1)
+PY
+    then
+        record_pass "storage audit reuses the shared HOME scan for large files and stale Downloads"
+    else
+        record_fail "storage shared HOME scan results are missing (exit $status)"
+    fi
+
+    # Baseline du fast path (safe fallback is covered by engine unit tests).
+    cat > "$sandbox/dupbin/du" <<'SH'
+#!/usr/bin/env bash
+printf '7\t%s\n' "${@: -1}"
+SH
+    chmod +x "$sandbox/dupbin/du"
+    mkdir -p "$sandbox/journal_dir"
+    status=0
+    probe=$(PATH="$sandbox/dupbin:$PATH" KNOWNSTATE_ROOT="$KNOWNSTATE_ROOT" \
+        python3 - "$KNOWNSTATE_ROOT" "$sandbox/journal_dir" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "lib"))
+import baseline_engine
+print(baseline_engine.get_dir_mb(sys.argv[2]))
+PY
+) || status=$?
+    if (( status == 0 )) && [[ "$probe" == "7" ]]; then
+        record_pass "baseline engine uses du -sm for journal directory size"
+    else
+        record_fail "baseline engine du fast path returned: ${probe:-empty}"
+    fi
+
+    # Autostart desktop entries and user timers enter software drift.
+    mkdir -p "$sandbox/drift_home/.config/autostart" \
+        "$sandbox/drift_home/.config/systemd/user"
+    printf '[Desktop Entry]\nExec=helper\n' \
+        > "$sandbox/drift_home/.config/autostart/helper.desktop"
+    printf '[Unit]\n' \
+        > "$sandbox/drift_home/.config/systemd/user/demo.timer"
+    cat > "$sandbox/sysbin/systemctl" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+    chmod +x "$sandbox/sysbin/systemctl"
+    : > "$sandbox/drift_findings.tsv"
+    status=0
+    HOME="$sandbox/drift_home" KNOWNSTATE_SNAPSHOT_DIR="$sandbox/drift_snap" \
+        PATH="$sandbox/sysbin:$PATH" \
+        python3 "$KNOWNSTATE_ROOT/lib/drift_engine.py" record \
+        "$sandbox/drift_findings.tsv" >/dev/null 2>&1 || status=$?
+    printf '[Desktop Entry]\nExec=changed\n' \
+        > "$sandbox/drift_home/.config/autostart/helper.desktop"
+    printf '[Desktop Entry]\nExec=new\n' \
+        > "$sandbox/drift_home/.config/autostart/new.desktop"
+    printf '[Unit]\n' \
+        > "$sandbox/drift_home/.config/systemd/user/new.timer"
+    output=""
+    if (( status == 0 )); then
+        output=$(HOME="$sandbox/drift_home" KNOWNSTATE_SNAPSHOT_DIR="$sandbox/drift_snap" \
+            PATH="$sandbox/sysbin:$PATH" \
+            python3 "$KNOWNSTATE_ROOT/lib/drift_engine.py" record \
+            "$sandbox/drift_findings.tsv" 2>&1) || status=$?
+    fi
+    if (( status == 0 )) \
+        && [[ "$output" == *"[Autostart Updated] helper.desktop:"* ]] \
+        && [[ "$output" == *"[Autostart Added] new.desktop"* ]] \
+        && [[ "$output" == *"[User Timers Added] new.timer"* ]] \
+        && python3 - "$sandbox/drift_snap/software_baseline.json" <<'PY'
+import json, sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+ok = (
+    "helper.desktop" in data.get("autostart", {})
+    and "new.desktop" in data.get("autostart", {})
+    and "demo.timer" in data.get("user_timers", [])
+    and "new.timer" in data.get("user_timers", [])
+)
+raise SystemExit(0 if ok else 1)
+PY
+    then
+        record_pass "drift engine tracks autostart entries and user timers"
+    else
+        record_fail "autostart or user-timer drift tracking failed (exit $status)"
+    fi
+
+    rm -rf -- "$sandbox"
+}
+
+# ------------------------------------------------------------
 # Main execution
 # ------------------------------------------------------------
 
@@ -4185,6 +4676,7 @@ test_v090_core_hygiene
 test_v090_configuration_validation
 test_v090_resolve
 test_v090_bundle
+test_v090_speed_and_audits
 
 section "Self-Test Summary"
 info "Checks Passed : $PASS_COUNT"

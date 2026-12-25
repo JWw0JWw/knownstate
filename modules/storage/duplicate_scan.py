@@ -52,6 +52,7 @@ except ImportError:
     notify_engine = None
 
 DEFAULT_MIN_SIZE_MIB = 1
+PREFIX_HASH_SIZE = 4 * 1024  # 4 KiB fast first-pass filter
 HASH_CHUNK_SIZE = 4 * 1024 * 1024  # 4 MiB
 
 EXCLUDED_DIR_NAMES = {
@@ -228,12 +229,21 @@ def calculate_sha256(filepath):
     return digest.hexdigest()
 
 
+def calculate_prefix_sha256(filepath):
+    """Hash only the first 4 KiB to filter same-size candidates quickly."""
+
+    digest = hashlib.sha256()
+    with filepath.open("rb") as file_handle:
+        digest.update(file_handle.read(PREFIX_HASH_SIZE))
+    return digest.hexdigest()
+
+
 # ------------------------------------------------------------
 # Duplicate verification
 # ------------------------------------------------------------
 
 def identify_duplicates(files_by_size):
-    """Hash only files that have at least one same-size candidate."""
+    """Confirm same-size duplicates with a 4 KiB prefix hash, then full SHA-256."""
 
     duplicate_groups = []
     candidate_count = sum(
@@ -249,7 +259,7 @@ def identify_duplicates(files_by_size):
         if len(files) < 2:
             continue
 
-        groups_by_hash = defaultdict(list)
+        prefix_groups = defaultdict(list)
         identities_seen = set()
 
         for filepath, identity in files:
@@ -260,25 +270,36 @@ def identify_duplicates(files_by_size):
             identities_seen.add(identity)
 
             try:
-                file_hash = calculate_sha256(filepath)
-                hashed_count += 1
-                groups_by_hash[file_hash].append(filepath)
-
+                prefix_hash = calculate_prefix_sha256(filepath)
+                prefix_groups[prefix_hash].append(filepath)
             except (PermissionError, OSError):
                 skipped_count += 1
 
-        for file_hash, matching_files in groups_by_hash.items():
-            if len(matching_files) > 1:
-                ordered_files = sorted(
-                    matching_files,
-                    key=lambda path: str(path).casefold(),
-                )
-                duplicate_groups.append({
-                    "size": size,
-                    "sha256": file_hash,
-                    "tier": classify_tier(ordered_files),
-                    "files": ordered_files,
-                })
+        for candidates in prefix_groups.values():
+            if len(candidates) < 2:
+                continue
+
+            groups_by_hash = defaultdict(list)
+            for filepath in candidates:
+                try:
+                    file_hash = calculate_sha256(filepath)
+                    hashed_count += 1
+                    groups_by_hash[file_hash].append(filepath)
+                except (PermissionError, OSError):
+                    skipped_count += 1
+
+            for file_hash, matching_files in groups_by_hash.items():
+                if len(matching_files) > 1:
+                    ordered_files = sorted(
+                        matching_files,
+                        key=lambda path: str(path).casefold(),
+                    )
+                    duplicate_groups.append({
+                        "size": size,
+                        "sha256": file_hash,
+                        "tier": classify_tier(ordered_files),
+                        "files": ordered_files,
+                    })
 
     return duplicate_groups, candidate_count, hashed_count, skipped_count
 

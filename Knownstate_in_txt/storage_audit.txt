@@ -15,7 +15,7 @@ KNOWNSTATE_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 
 source "$KNOWNSTATE_ROOT/lib/common.sh"
 
-KNOWNSTATE_CONFIG="$KNOWNSTATE_ROOT/config/settings.conf"
+KNOWNSTATE_CONFIG="${KNOWNSTATE_SETTINGS_FILE:-$KNOWNSTATE_ROOT/config/settings.conf}"
 knownstate_source_settings "$KNOWNSTATE_CONFIG"
 
 LARGE_FILE_SIZE="${LARGE_FILE_SIZE:-+500M}"
@@ -33,17 +33,60 @@ check_filesystems() {
 }
 
 # ------------------------------------------------------------
-# Top space consumers in $HOME
+# Shared $HOME scan
 # ------------------------------------------------------------
 
-check_home_top_dirs() {
-    section "Top Directories in $HOME"
-    du -xhd 1 "$HOME" 2>/dev/null | sort -hr | head -n 15 || true
+HOME_SCAN_LOADED=0
+HOME_SCAN_DATA=""
+
+# Walk $HOME once into a temporary cache file and reuse the size/mtime/path
+# records for top-directory, large-file, and old-Downloads checks.
+load_home_scan() {
+    if (( HOME_SCAN_LOADED == 1 )); then
+        return 0
+    fi
+    HOME_SCAN_LOADED=1
+    HOME_SCAN_DATA=$(mktemp "${TMPDIR:-/tmp}/knownstate_home_scan.XXXXXX" 2>/dev/null) || {
+        HOME_SCAN_DATA=""
+        return 0
+    }
+    if [[ ! -d "$HOME" ]]; then
+        return 0
+    fi
+    find "$HOME" -xdev -type f -printf '%s\t%T@\t%p\n' \
+        > "$HOME_SCAN_DATA" 2>/dev/null || true
 }
 
-# ------------------------------------------------------------
-# Large files in $HOME
-# ------------------------------------------------------------
+cleanup_home_scan() {
+    if [[ -n "$HOME_SCAN_DATA" && -f "$HOME_SCAN_DATA" ]]; then
+        rm -f -- "$HOME_SCAN_DATA"
+    fi
+    HOME_SCAN_DATA=""
+    HOME_SCAN_LOADED=0
+}
+
+# Convert find-style -size values such as +1G or +500M to bytes.
+large_file_threshold_bytes() {
+    local raw="${1:-+1G}" number unit multiplier
+    raw="${raw#[+-]}"
+    if [[ ! "$raw" =~ ^([0-9]+)([cwbkKMGTP]?)$ ]]; then
+        printf '%s\n' $(( 1024 * 1024 * 1024 ))
+        return 0
+    fi
+    number="${BASH_REMATCH[1]}"
+    unit="${BASH_REMATCH[2]}"
+    case "$unit" in
+        c) multiplier=1 ;;
+        w) multiplier=2 ;;
+        b|"") multiplier=512 ;;
+        k|K) multiplier=1024 ;;
+        M) multiplier=$(( 1024 * 1024 )) ;;
+        G) multiplier=$(( 1024 * 1024 * 1024 )) ;;
+        T) multiplier=$(( 1024 * 1024 * 1024 * 1024 )) ;;
+        P) multiplier=$(( 1024 * 1024 * 1024 * 1024 * 1024 )) ;;
+    esac
+    printf '%s\n' $(( 10#$number * multiplier ))
+}
 
 # Built-in $HOME/.cache/* plus the configured LARGE_FILE_EXCLUDE_PATHS.
 large_file_exclusions() {
@@ -56,22 +99,71 @@ large_file_exclusions() {
     printf '%s\n' "$LARGE_FILE_EXCLUDE_PATHS" | tr ':' '\n' | sed '/^$/d'
 }
 
+# ------------------------------------------------------------
+# Top space consumers in $HOME
+# ------------------------------------------------------------
+
+check_home_top_dirs() {
+    section "Top Directories in $HOME"
+
+    load_home_scan
+    if [[ -z "$HOME_SCAN_DATA" || ! -s "$HOME_SCAN_DATA" ]]; then
+        info "No files found under $HOME."
+        return 0
+    fi
+
+    local home_prefix="${HOME%/}/"
+    awk -F'\t' -v prefix="$home_prefix" -v home="${HOME%/}" '
+        function human(bytes) {
+            if (bytes >= 1073741824) return sprintf("%.1fG", bytes / 1073741824)
+            if (bytes >= 1048576) return sprintf("%.1fM", bytes / 1048576)
+            if (bytes >= 1024) return sprintf("%.1fK", bytes / 1024)
+            return sprintf("%dB", bytes)
+        }
+        index($3, prefix) == 1 {
+            rest = substr($3, length(prefix) + 1)
+            if (rest !~ /\//) next
+            split(rest, parts, "/")
+            totals[parts[1]] += $1
+        }
+        END {
+            for (name in totals) {
+                printf "%s\t%s/%s\n", human(totals[name]), home, name
+            }
+        }
+    ' "$HOME_SCAN_DATA" | sort -hr | head -n 15 || true
+}
+
+# ------------------------------------------------------------
+# Large files in $HOME
+# ------------------------------------------------------------
+
 check_large_files() {
     section "Large Files in $HOME (${LARGE_FILE_SIZE})"
 
-    local -a find_excludes=()
-    local pattern
-    while IFS= read -r pattern; do
-        if [[ -n "$pattern" ]]; then
-            find_excludes+=(-not -path "$pattern")
-        fi
-    done < <(large_file_exclusions)
+    load_home_scan
+    local threshold
+    threshold=$(large_file_threshold_bytes "$LARGE_FILE_SIZE")
+
+    local -a exclusions=()
+    mapfile -t exclusions < <(large_file_exclusions)
 
     local -a large_files=()
-    mapfile -t large_files < <(
-        find "$HOME" -xdev -type f -size "$LARGE_FILE_SIZE" \
-            "${find_excludes[@]}" \
-            -printf '%s\t%p\n' 2>/dev/null | sort -nr | head -n 20 || true
+    local size_bytes file_path pattern excluded
+    while IFS=$'\t' read -r size_bytes _ file_path; do
+        excluded=0
+        for pattern in "${exclusions[@]}"; do
+            if [[ -n "$pattern" && "$file_path" == $pattern ]]; then
+                excluded=1
+                break
+            fi
+        done
+        (( excluded == 1 )) && continue
+        large_files+=("${size_bytes}"$'\t'"$file_path")
+    done < <(
+        awk -F'\t' -v limit="$threshold" \
+            '$1 ~ /^[0-9]+$/ && ($1 + 0) > (limit + 0) { print $0 }' \
+            "${HOME_SCAN_DATA:-/dev/null}"
     )
 
     if (( ${#large_files[@]} == 0 )); then
@@ -81,8 +173,12 @@ check_large_files() {
         return
     fi
 
+    mapfile -t large_files < <(
+        printf '%s\n' "${large_files[@]}" | sort -nr -t $'\t' -k1,1 | head -n 20
+    )
+
     notice "Found ${#large_files[@]} file(s) larger than ${LARGE_FILE_SIZE}:"
-    local entry size_bytes file_path size_hr
+    local entry size_hr
     for entry in "${large_files[@]}"; do
         size_bytes="${entry%%$'\t'*}"
         file_path="${entry#*$'\t'}"
@@ -102,25 +198,48 @@ check_large_files() {
 check_old_downloads() {
     section "Old Files in Downloads (> ${OLD_DOWNLOAD_DAYS} days)"
 
-    if [[ ! -d "$HOME/Downloads" ]]; then
-        info "$HOME/Downloads does not exist."
+    local downloads="${HOME%/}/Downloads"
+    if [[ ! -d "$downloads" ]]; then
+        info "$downloads does not exist."
         return
     fi
 
-    local old_count
-    old_count=$(find "$HOME/Downloads" -type f -mtime "+${OLD_DOWNLOAD_DAYS}" 2>/dev/null | wc -l)
+    load_home_scan
+    local now cutoff_seconds age_seconds mtime file_path
+    now=$(date '+%s')
+    cutoff_seconds=$(( OLD_DOWNLOAD_DAYS * 86400 ))
+    local -a old_entries=()
 
+    while IFS=$'\t' read -r _ mtime file_path; do
+        mtime="${mtime%%.*}"
+        [[ "$mtime" =~ ^[0-9]+$ ]] || continue
+        age_seconds=$(( now - mtime ))
+        if (( age_seconds > cutoff_seconds )); then
+            old_entries+=("${mtime}"$'\t'"$file_path")
+        fi
+    done < <(
+        awk -F'\t' -v prefix="${downloads}/" \
+            'index($3, prefix) == 1 { print $0 }' \
+            "${HOME_SCAN_DATA:-/dev/null}"
+    )
+
+    local old_count=${#old_entries[@]}
     if (( old_count == 0 )); then
         success "No files older than ${OLD_DOWNLOAD_DAYS} days in Downloads."
         record_finding "PASS" "KNOWNSTATE_OLD_DOWNLOADS_NONE" \
             "No stale files older than ${OLD_DOWNLOAD_DAYS} days in Downloads" "" ""
     else
         notice "Found ${old_count} file(s) in Downloads older than ${OLD_DOWNLOAD_DAYS} days."
-        find "$HOME/Downloads" -type f -mtime "+${OLD_DOWNLOAD_DAYS}" \
-            -printf '  %TY-%Tm-%Td  %p\n' 2>/dev/null | sort | head -n 15 || true
+        local old_mtime
+        while IFS=$'\t' read -r old_mtime file_path; do
+            printf '  %s  %s\n' \
+                "$(date -d "@${old_mtime}" '+%Y-%m-%d' 2>/dev/null || printf 'unknown')" \
+                "$file_path"
+        done < <(printf '%s\n' "${old_entries[@]}" | sort -n -t $'\t' -k1,1) |
+            head -n 15 || true
         record_finding "NOTICE" "KNOWNSTATE_OLD_DOWNLOADS_FOUND" \
             "Found ${old_count} file(s) in Downloads older than ${OLD_DOWNLOAD_DAYS} days" \
-            "Directory: $HOME/Downloads" ""
+            "Directory: $downloads" ""
     fi
 }
 
@@ -131,7 +250,7 @@ check_old_downloads() {
 check_duplicate_summary() {
     section "Duplicate File Scan Summary"
 
-    local report_dir="$KNOWNSTATE_ROOT/reports"
+    local report_dir="${KNOWNSTATE_REPORTS_DIR:-$KNOWNSTATE_ROOT/reports}"
     local latest_dup=""
 
     if [[ -d "$report_dir" ]]; then
@@ -286,6 +405,7 @@ run_storage_audit() {
     check_large_files
     check_old_downloads
     check_duplicate_summary
+    cleanup_home_scan
 }
 
 knownstate_finish_report_module "storage" "KNOWNSTATE STORAGE AUDIT" \

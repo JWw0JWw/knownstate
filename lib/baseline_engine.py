@@ -67,10 +67,19 @@ def run_cmd(cmd: List[str]) -> str:
 
 
 def get_dir_mb(path_str: str) -> int:
-    total = 0
     root = Path(path_str)
     if not root.exists():
         return 0
+
+    # du is much faster than walking a large journal tree in Python.
+    if shutil.which("du"):
+        output = run_cmd(["du", "-sm", str(root)])
+        first = output.splitlines()[0].split() if output else []
+        if first and first[0].isdigit():
+            return int(first[0])
+
+    # Safe fallback when du is unavailable or fails.
+    total = 0
     for dirpath, _, filenames in os.walk(root):
         for fname in filenames:
             try:
@@ -78,6 +87,28 @@ def get_dir_mb(path_str: str) -> int:
             except OSError:
                 pass
     return total // (1024 * 1024)
+
+
+def parse_failed_units(output: str, prefix: str = "") -> List[str]:
+    units: List[str] = []
+    for line in output.splitlines():
+        parts = line.split()
+        if parts:
+            units.append(f"{prefix}{parts[0]}")
+    return units
+
+
+def collect_failed_units() -> List[str]:
+    if not shutil.which("systemctl"):
+        return []
+    system_failed = parse_failed_units(
+        run_cmd(["systemctl", "--failed", "--no-legend", "--plain"])
+    )
+    user_failed = parse_failed_units(
+        run_cmd(["systemctl", "--user", "--failed", "--no-legend", "--plain"]),
+        "user:",
+    )
+    return sorted(set(system_failed + user_failed))
 
 
 def collect_metrics() -> Dict[str, Any]:
@@ -104,16 +135,7 @@ def collect_metrics() -> Dict[str, Any]:
     swap_free = mem_info.get("SwapFree", 0)
     swap_pct = round(((swap_tot - swap_free) / swap_tot) * 100) if swap_tot else 0
 
-    failed_units: List[str] = []
-    if shutil.which("systemctl"):
-        sys_out = run_cmd(["systemctl", "--failed", "--no-legend", "--plain"])
-        usr_out = run_cmd(["systemctl", "--user", "--failed", "--no-legend", "--plain"])
-        for line in sys_out.splitlines():
-            if line.split():
-                failed_units.append(line.split()[0])
-        for line in usr_out.splitlines():
-            if line.split():
-                failed_units.append(f"user:{line.split()[0]}")
+    failed_units = collect_failed_units()
 
     deb_count = 0
     if shutil.which("dpkg-query"):
@@ -129,7 +151,7 @@ def collect_metrics() -> Dict[str, Any]:
         "swap_pct": swap_pct,
         "journal_mb": get_dir_mb("/var/log/journal"),
         "deb_count": deb_count,
-        "failed_units": sorted(set(failed_units)),
+        "failed_units": failed_units,
     }
     
 def load_history(path: Optional[Path] = None) -> List[Dict[str, Any]]:

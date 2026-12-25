@@ -39,6 +39,10 @@ def security_baseline_file() -> Path:
     return snapshot_dir() / "security_baseline.json"
 
 
+def network_baseline_file() -> Path:
+    return snapshot_dir() / "network_baseline.json"
+
+
 def write_json_atomic(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
@@ -141,12 +145,48 @@ def collect_cron_digest() -> Dict[str, str]:
     return entries
 
 
+def collect_autostart() -> Dict[str, str]:
+    entries: Dict[str, str] = {}
+    autostart_dir = Path.home() / ".config" / "autostart"
+    if not autostart_dir.is_dir():
+        return entries
+    for path in sorted(autostart_dir.glob("*.desktop")):
+        if not path.is_file():
+            continue
+        try:
+            entries[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        except OSError:
+            continue
+    return entries
+
+
+def collect_user_timers() -> List[str]:
+    timers = set()
+    timer_dir = Path.home() / ".config" / "systemd" / "user"
+    if timer_dir.is_dir():
+        for path in sorted(timer_dir.glob("*.timer")):
+            if path.is_file():
+                timers.add(path.name)
+    if shutil.which("systemctl"):
+        output = run_cmd(
+            ["systemctl", "--user", "list-timers", "--all", "--no-legend", "--plain"]
+        )
+        for line in output.splitlines():
+            for token in line.split():
+                if token.endswith(".timer"):
+                    timers.add(token)
+                    break
+    return sorted(timers)
+
+
 def collect_state() -> Dict[str, Any]:
     return {
         "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "deb": collect_deb_packages(),
         "snap": collect_snap_packages(),
         "enabled_units": collect_enabled_units(),
+        "autostart": collect_autostart(),
+        "user_timers": collect_user_timers(),
         "cron": collect_cron_digest(),
     }
 
@@ -179,8 +219,11 @@ def analyze_drift(findings_path: Optional[Path] = None, update_baseline: bool = 
         write_json_atomic(baseline, current)
         out.append(f"[INFO] Initial software & persistence baseline recorded ({current['timestamp']}).")
         out.append(
-            f"[INFO] Tracked: {len(current['deb'])} DEB packages, "
-            f"{len(current['snap'])} Snaps, {len(current['enabled_units'])} enabled units."
+            f"[INFO] Tracked: {len(current.get('deb', {}))} DEB packages, "
+            f"{len(current.get('snap', {}))} Snaps, "
+            f"{len(current.get('enabled_units', []))} enabled units, "
+            f"{len(current.get('autostart', {}))} autostart entries, "
+            f"{len(current.get('user_timers', []))} user timers."
         )
         append_finding(findings_path, "PASS", "KNOWNSTATE_DRIFT_NONE",
                        "Initial software and persistence baseline recorded")
@@ -194,20 +237,31 @@ def analyze_drift(findings_path: Optional[Path] = None, update_baseline: bool = 
     out.append(f"[INFO] Baseline Timestamp : {previous.get('timestamp', 'unknown')}")
     out.append(f"[INFO] Current Timestamp  : {current['timestamp']}")
 
-    deb_diff = diff_dict(previous.get("deb", {}), current["deb"])
-    snap_diff = diff_dict(previous.get("snap", {}), current["snap"])
+    deb_diff = diff_dict(previous.get("deb", {}), current.get("deb", {}))
+    snap_diff = diff_dict(previous.get("snap", {}), current.get("snap", {}))
+    autostart_diff = diff_dict(
+        previous.get("autostart", {}) or {}, current.get("autostart", {}) or {}
+    )
 
-    old_units = set(previous.get("enabled_units", []))
-    new_units = set(current["enabled_units"])
+    old_units = set(previous.get("enabled_units", []) or [])
+    new_units = set(current.get("enabled_units", []) or [])
     added_units = sorted(new_units - old_units)
     removed_units = sorted(old_units - new_units)
+    old_timers = set(previous.get("user_timers", []) or [])
+    new_timers = set(current.get("user_timers", []) or [])
+    added_timers = sorted(new_timers - old_timers)
+    removed_timers = sorted(old_timers - new_timers)
 
-    cron_changed = previous.get("cron", {}) != current["cron"]
+    cron_changed = previous.get("cron", {}) != current.get("cron", {})
 
     change_count = (
         len(deb_diff["added"]) + len(deb_diff["removed"]) + len(deb_diff["updated"])
         + len(snap_diff["added"]) + len(snap_diff["removed"]) + len(snap_diff["updated"])
-        + len(added_units) + len(removed_units) + (1 if cron_changed else 0)
+        + len(added_units) + len(removed_units)
+        + len(autostart_diff["added"]) + len(autostart_diff["removed"])
+        + len(autostart_diff["updated"])
+        + len(added_timers) + len(removed_timers)
+        + (1 if cron_changed else 0)
     )
 
     if change_count == 0:
@@ -225,6 +279,11 @@ def analyze_drift(findings_path: Optional[Path] = None, update_baseline: bool = 
             ("Snap Removed", snap_diff["removed"]),
             ("Enabled Units Added", added_units),
             ("Enabled Units Removed", removed_units),
+            ("Autostart Added", autostart_diff["added"]),
+            ("Autostart Updated", autostart_diff["updated"]),
+            ("Autostart Removed", autostart_diff["removed"]),
+            ("User Timers Added", added_timers),
+            ("User Timers Removed", removed_timers),
         ]:
             for entry in items[:15]:
                 out.append(f"  [{label}] {entry}")
@@ -235,7 +294,10 @@ def analyze_drift(findings_path: Optional[Path] = None, update_baseline: bool = 
 
         append_finding(findings_path, "NOTICE", "KNOWNSTATE_DRIFT_DETECTED",
                        f"Detected {change_count} software/persistence change(s) since {previous.get('timestamp')}",
-                       f"DEB:+{len(deb_diff['added'])}/~{len(deb_diff['updated'])}/-{len(deb_diff['removed'])}, Units:+{len(added_units)}/-{len(removed_units)}")
+                       f"DEB:+{len(deb_diff['added'])}/~{len(deb_diff['updated'])}/-{len(deb_diff['removed'])}, "
+                       f"Units:+{len(added_units)}/-{len(removed_units)}, "
+                       f"Autostart:+{len(autostart_diff['added'])}/~{len(autostart_diff['updated'])}/-{len(autostart_diff['removed'])}, "
+                       f"Timers:+{len(added_timers)}/-{len(removed_timers)}")
 
     if update_baseline:
         write_json_atomic(baseline, current)
@@ -379,19 +441,121 @@ def analyze_security_state() -> str:
     return "\n".join(lines)
 
 
+def parse_external_listeners(ss_output: str) -> List[str]:
+    """Extract normalized externally bound TCP/UDP listeners from ss output."""
+
+    entries = set()
+    for line in ss_output.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[0] == "Netid":
+            continue
+        netid, state, local_addr = parts[0], parts[1], parts[4]
+        if state not in ("LISTEN", "UNCONN") or ":" not in local_addr:
+            continue
+        address, port = local_addr.rsplit(":", 1)
+        if address.startswith("[") and address.endswith("]"):
+            address = address[1:-1]
+        address = address.split("%", 1)[0]
+        if (
+            address.startswith("127.")
+            or address.startswith("::ffff:127.")
+            or address in ("::1", "localhost")
+        ):
+            continue
+        if (
+            address.startswith("224.")
+            or address.startswith("239.")
+            or address.lower().startswith("ff")
+        ):
+            continue
+        if not port.isdigit():
+            continue
+        marker = 'users:(("'
+        program = line.split(marker, 1)[1].split('"', 1)[0] if marker in line else ""
+        program = program or "unknown process"
+        entries.add(f"{netid}/{port} {address} [{program}]")
+    return sorted(entries)
+
+
+def analyze_network_listeners(
+    ss_output: Optional[str] = None, update_baseline: bool = True
+) -> str:
+    """Initialize or compare externally bound listeners against the baseline."""
+
+    if ss_output is None:
+        if not shutil.which("ss"):
+            return ""
+        ss_output = run_cmd(["ss", "-tulnp"])
+
+    listeners = parse_external_listeners(ss_output)
+    baseline = network_baseline_file()
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    if not baseline.is_file():
+        if update_baseline:
+            write_json_atomic(
+                baseline, {"timestamp": timestamp, "listeners": listeners}
+            )
+        return (
+            "INFO\tKNOWNSTATE_NET_LISTENERS_BASELINE\t"
+            "Initial external network listener baseline recorded\t"
+            f"{len(listeners)} external listener(s)"
+        )
+
+    try:
+        previous = json.loads(baseline.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        previous = {}
+    previous_listeners = previous.get("listeners", []) if isinstance(previous, dict) else []
+    if not isinstance(previous_listeners, list):
+        previous_listeners = []
+
+    new_listeners = sorted(set(listeners) - set(previous_listeners))
+    lines: List[str] = []
+    if new_listeners:
+        for entry in new_listeners:
+            lines.append(
+                f"NOTICE\tKNOWNSTATE_NET_NEW_LISTENER\t"
+                f"New external network listener detected: {entry}\t"
+                f"ss -tulnp listed {entry}"
+            )
+    else:
+        lines.append(
+            "PASS\tKNOWNSTATE_NET_LISTENERS_OK\t"
+            "No new external network listeners detected\t"
+            f"{len(listeners)} external listener(s) match baseline"
+        )
+
+    if update_baseline:
+        write_json_atomic(baseline, {"timestamp": timestamp, "listeners": listeners})
+    return "\n".join(lines)
+
+
 def main() -> int:
     cmd = sys.argv[1] if len(sys.argv) > 1 else "preview"
+    usage = (
+        "Usage: drift_engine.py [preview | record FINDINGS_FILE | "
+        "security-drift | network-drift [--stdin | SS_FILE] | reset]"
+    )
     if cmd in ("help", "-h", "--help"):
-        print(
-            "Usage: drift_engine.py [preview | record FINDINGS_FILE | "
-            "security-drift | reset]"
-        )
+        print(usage)
         return 0
     if cmd == "record":
         f_path = Path(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else None
         print(analyze_drift(f_path, update_baseline=True))
     elif cmd == "security-drift":
         print(analyze_security_state())
+    elif cmd == "network-drift":
+        ss_output = None
+        if "--stdin" in sys.argv[2:]:
+            ss_output = sys.stdin.read()
+        elif len(sys.argv) > 2:
+            try:
+                ss_output = Path(sys.argv[2]).read_text(encoding="utf-8")
+            except OSError as exc:
+                print(f"Could not read ss output: {exc}", file=sys.stderr)
+                return 1
+        print(analyze_network_listeners(ss_output))
     elif cmd == "preview":
         print(analyze_drift(None, update_baseline=False))
     elif cmd == "reset":
@@ -400,10 +564,7 @@ def main() -> int:
             baseline.unlink()
         print(analyze_drift(None, update_baseline=True))
     else:
-        print(
-            "Usage: drift_engine.py [preview | record FINDINGS_FILE | security-drift | reset]",
-            file=sys.stderr,
-        )
+        print(usage, file=sys.stderr)
         return 2
     return 0
 
