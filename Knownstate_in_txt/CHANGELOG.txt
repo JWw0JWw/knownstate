@@ -5,11 +5,10 @@ gates, see `PROGRESS.md`. You can read these notes offline with
 `knownstate whats-new` or view them on the
 [GitHub Releases page](https://github.com/JWw0JWw/knownstate/releases).
 
-## v0.8.1 — 2026-12-18 (upcoming)
+## v0.8.1 — 2026-12-18
 
 A patch and onboarding release that makes Knownstate easier to learn and
-easier to keep up to date. `Knownstate v0.8.0` is the current public release
-until `v0.8.1` is tagged.
+easier to keep up to date. `Knownstate v0.8.1` is the current public release.
 
 ### New and improved
 

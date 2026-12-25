@@ -2,7 +2,8 @@
   "schema_version": "1.1",
   "placeholder_schema": {
     "allowed": [
-      "UNIT"
+      "UNIT",
+      "SCOPE_FLAG"
     ]
   },
   "findings": {
@@ -149,16 +150,17 @@
       "plain_english": "A background service or scheduled task (`{UNIT}`) failed to start or crashed. Check what it does; if it matters for your system, restart or repair it soon.",
       "diagnostics": [
         "systemctl --failed --no-pager",
-        "systemctl status {UNIT} --no-pager -l",
-        "journalctl -u {UNIT} -n 50 --no-pager"
+        "systemctl --user --failed --no-pager",
+        "systemctl {SCOPE_FLAG} status {UNIT} --no-pager -l",
+        "journalctl {SCOPE_FLAG} -u {UNIT} -n 50 --no-pager"
       ],
       "remediation": {
         "level": 3,
-        "command": "systemctl restart {UNIT}",
+        "command": "systemctl {SCOPE_FLAG} restart {UNIT}",
         "description": "Restart the failed unit after reviewing its logs",
         "requires_confirm": true,
-        "dry_run": "systemctl status {UNIT} --no-pager -l",
-        "verify": "systemctl is-active {UNIT}"
+        "dry_run": "systemctl {SCOPE_FLAG} status {UNIT} --no-pager -l",
+        "verify": "systemctl {SCOPE_FLAG} is-active {UNIT}"
       }
     },
     "KNOWNSTATE_REBOOT_NOT_REQUIRED": {

@@ -1,7 +1,7 @@
 # AGENTS.md — Knownstate (`knownstate`) Engineering Guide
 
 - **Tech Stack:** Bash (`#!/usr/bin/env bash`) and Python 3 (standard library only — zero external `pip` or `.venv` dependencies)
-- **Project Stage:** **Live Public Release** — `Knownstate v0.8.0` is the current public release on GitHub at `JWw0JWw/knownstate`, and `main` is protected. The `v0.8.1` release is in progress on feature branches and is not yet tagged or published.
+- **Project Stage:** **Live Public Release** — `Knownstate v0.8.1` is the current public release on GitHub at `JWw0JWw/knownstate`, and `main` is protected. Later work is post-release refinement on feature branches.
 
 ---
 
@@ -26,7 +26,7 @@
 ## 1. Project Identity, Core Philosophy & Release Goals
 `Knownstate` (`knownstate`, currently **v0.8.1**) is a lightweight, transparent Linux system-health monitoring, diagnostic, and controlled-remediation toolkit targeting Ubuntu/Debian-based systems.
 
-The toolkit has completed its core feature roadmap (Phases 1–9), including all 11 report modules (`health`, `boot`, `network`, `storage`, `hardware`, `security`, `packages`, `diagnostics`, `maintenance`, `investigate`, `overview`) with compact terminal digests and toggleable `systemd` user report schedules (`knownstate timer ...`). **`Knownstate v0.8.0` is the current public release on GitHub at `JWw0JWw/knownstate`**, with branch protection on `main`, so every later change is a change to a published project: it must pass the Section 7 release gates, stay portable, and be documented for public users. `v0.8.1` is not yet tagged; `v0.8.0` stays the current public release until the user tags `v0.8.1`. Every change made to this repository must uphold four core principles:
+The toolkit has completed its core feature roadmap (Phases 1–9), including all 11 report modules (`health`, `boot`, `network`, `storage`, `hardware`, `security`, `packages`, `diagnostics`, `maintenance`, `investigate`, `overview`) with compact terminal digests and toggleable `systemd` user report schedules (`knownstate timer ...`). **`Knownstate v0.8.1` is the current public release on GitHub at `JWw0JWw/knownstate`**, with branch protection on `main`, so every later change is a change to a published project: it must pass the Section 7 release gates, stay portable, and be documented for public users. `v0.8.1` is tagged and released. Every change made to this repository must uphold four core principles:
 
 1. **Read-Only Audits by Default:** Audit modules (`health`, `boot`, `network`, `storage`, `hardware`, `security`, `packages`, `maintenance` audit, `diagnostics`, `investigate`, `trends`, `changes`, `overview`) must **never** modify system state, alter permissions, or require interactive `sudo` prompts during routine inspection.
 2. **Diagnostic-First Reporting:** A warning is a detection, not an automatic diagnosis. Every non-`PASS` finding must map to a stable `KNOWNSTATE_*` Finding ID in `config/diagnostic_catalog.json` so `knownstate` can dynamically generate exact, context-aware investigation commands and compact terminal digests.
@@ -144,7 +144,7 @@ All audit modules must integrate with `lib/common.sh` and `lib/findings_engine.p
 
 ## 6. Release Milestones & Architectural Standards
 
-The v0.8.1 milestone is a patch and onboarding release that adds the `0.8.1` version bump, `GETTING_STARTED.md`, the read-only `knownstate tour`, `In Plain English` explanations for all non-PASS findings, offline `knownstate whats-new` with opt-in `--check`, the one-time post-update notice, and the help/support footer (all **implemented**). It builds on the v0.8.0 report-automation features: toggleable `systemd` user report timers, dual report retention, and toggleable desktop notifications. Every module must keep the same data contract:
+The v0.8.1 milestone is a patch and onboarding release that adds the `0.8.1` version bump, `GETTING_STARTED.md`, the read-only `knownstate tour`, `In Plain English` explanations for all non-PASS findings, offline `knownstate whats-new` with opt-in `--check`, the one-time post-update notice, and the help/support footer (all **implemented and released**). It builds on the v0.8.0 report-automation features: toggleable `systemd` user report timers, dual report retention, and toggleable desktop notifications. Every module must keep the same data contract:
 
 1. **Automated Report Schedules (`systemd` User Timers) — IMPLEMENTED:**
    - `knownstate timer status|enable <report>|disable <report>|interval <report> <interval|default>|reset <report>|notify <on|off|status>|help` manages unprivileged user units in `~/.config/systemd/user/knownstate-report-<report>.{service,timer}` through `modules/timers/report_timers.sh` and `lib/timer_engine.py`; it never uses root or system-wide unit edits.

@@ -1047,10 +1047,8 @@ else
     fail "Upgrade notice helper or CLI wiring is missing"
 fi
 
-if grep -qF '`Knownstate v0.8.0` is the current public release' "$ROOT/AGENTS.md" \
-    && grep -qF '`v0.8.1` is not yet tagged' "$ROOT/AGENTS.md" \
-    && ! grep -qF '`Knownstate v0.8.1` is live and public' "$ROOT/AGENTS.md" \
-    && ! grep -qF '`Knownstate v0.8.1` is published' "$ROOT/AGENTS.md" \
+if grep -qF '`Knownstate v0.8.1` is the current public release' "$ROOT/AGENTS.md" \
+    && ! grep -qF '`v0.8.1` is not yet tagged' "$ROOT/AGENTS.md" \
     && grep -qF 'The v0.8.1 milestone is a patch and onboarding release' "$ROOT/AGENTS.md" \
     && grep -qF '`GETTING_STARTED.md`' "$ROOT/AGENTS.md" \
     && grep -qF 'knownstate tour' "$ROOT/AGENTS.md" \
@@ -1058,18 +1056,18 @@ if grep -qF '`Knownstate v0.8.0` is the current public release' "$ROOT/AGENTS.md
     && grep -qF 'knownstate whats-new' "$ROOT/AGENTS.md" \
     && grep -qF 'post-update notice' "$ROOT/AGENTS.md" \
     && grep -qF 'help/support footer' "$ROOT/AGENTS.md" \
-    && grep -qF 'Current public release: **v0.8.0**' "$ROOT/README.md" \
-    && grep -qF '`Knownstate v0.8.0` is the current public release' "$ROOT/CHANGELOG.md" \
-    && grep -qE '^## v0\.8\.1 .*\(upcoming\)' "$ROOT/CHANGELOG.md" \
-    && grep -qF '`Knownstate v0.8.0` is the current public release' "$ROOT/PROGRESS.md" \
-    && grep -qF 'is not yet tagged or published' "$ROOT/PROGRESS.md" \
+    && grep -qF 'Current public release: **v0.8.1**' "$ROOT/README.md" \
+    && grep -qF '`Knownstate v0.8.1` is the current public release' "$ROOT/CHANGELOG.md" \
+    && ! grep -qE '^## v0\.8\.1 .*\(upcoming\)' "$ROOT/CHANGELOG.md" \
+    && grep -qF '`Knownstate v0.8.1` is the current public release' "$ROOT/PROGRESS.md" \
+    && ! grep -qF 'is not yet tagged or published' "$ROOT/PROGRESS.md" \
     && grep -qF -- '- **Beginner walkthrough:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **Interactive onboarding tour:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **Plain-English explanations:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- "- **What's new command:**" "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **One-time upgrade notice:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **Help and support footer:**' "$ROOT/CHANGELOG.md"; then
-    pass "Release docs agree that v0.8.0 is public and v0.8.1 is the full onboarding milestone"
+    pass "Release docs agree that v0.8.1 is the current public release and the full onboarding milestone"
 else
     fail "Release docs disagree on the current public release or v0.8.1 onboarding milestone"
 fi

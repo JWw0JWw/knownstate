@@ -156,10 +156,13 @@ def load_findings(findings_path: Path) -> List[Finding]:
 
 
 def substitute_placeholders(command: str, context: Dict[str, str]) -> str:
+    # SCOPE_FLAG is empty for system units and "--user" for user units.
+    values = {"SCOPE_FLAG": "", **context}
     result = command
-    for key, value in context.items():
+    for key, value in values.items():
         result = result.replace(f"{{{key}}}", value)
-    return result
+    # An empty optional flag must not leave a double space in the command.
+    return re.sub(r"[ \t]{2,}", " ", result).strip()
 
 
 def compute_counts(findings: List[Finding], catalog: Dict[str, dict]) -> Dict[str, int]:

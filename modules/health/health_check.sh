@@ -241,7 +241,7 @@ check_services() {
         record_finding "WARN" "KNOWNSTATE_SERVICE_FAILURE" \
             "User systemd unit failed: $unit" \
             "systemctl --user --failed listed $unit" \
-            "UNIT=--user $unit"
+            "UNIT=$unit;SCOPE_FLAG=--user"
     done
 }
 
