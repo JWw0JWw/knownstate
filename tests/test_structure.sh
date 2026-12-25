@@ -475,7 +475,8 @@ for finding in KNOWNSTATE_KERNEL_MEMORY_PRESSURE KNOWNSTATE_KERNEL_STORAGE_ERROR
     KNOWNSTATE_THERMAL_OK KNOWNSTATE_THERMAL_HIGH KNOWNSTATE_THERMAL_CRITICAL \
     KNOWNSTATE_THERMAL_UNAVAILABLE KNOWNSTATE_THERMAL_THROTTLE_NONE \
     KNOWNSTATE_THERMAL_THROTTLE KNOWNSTATE_SMART_HEALTH_OK \
-    KNOWNSTATE_SMART_HEALTH_FAIL KNOWNSTATE_SMART_UNAVAILABLE; do
+    KNOWNSTATE_SMART_HEALTH_FAIL KNOWNSTATE_SMART_UNAVAILABLE \
+    KNOWNSTATE_OVERVIEW_MODULE_FAILED; do
     if grep -q "\"$finding\"" "$ROOT/config/diagnostic_catalog.json"; then
         pass "Catalog registers $finding"
     else
@@ -601,7 +602,7 @@ else
     fail "Mixed SMART states can hide one drive behind another"
 fi
 
-if grep -q 'modules/hardware/hardware_audit.sh' \
+if grep -q 'KNOWNSTATE_OVERVIEW_MODULE_ROOT/hardware/hardware_audit.sh' \
     "$ROOT/modules/overview/overview.sh"; then
     pass "Overview runs the hardware and thermal audit"
 else
@@ -609,7 +610,9 @@ else
 fi
 
 if grep -q '^init_findings "hardware"$' "$ROOT/modules/hardware/hardware_audit.sh" \
-    && grep -qE '^[[:space:]]*finalize_findings$' "$ROOT/modules/hardware/hardware_audit.sh"; then
+    && grep -q 'knownstate_finish_report_module "hardware"' \
+        "$ROOT/modules/hardware/hardware_audit.sh" \
+    && grep -qE '^[[:space:]]*finalize_findings$' "$ROOT/lib/common.sh"; then
     pass "Hardware audit uses the unified findings lifecycle"
 else
     fail "Hardware audit lacks the findings lifecycle"
@@ -827,19 +830,17 @@ else
     fail "Overview flag handling is missing"
 fi
 
-if grep -q 'knownstate_report_module "security"' \
+if grep -q 'knownstate_finish_report_module "security"' \
     "$ROOT/modules/security/security_audit.sh" \
-    && grep -q 'knownstate_report_module "maintenance"' \
+    && grep -q 'knownstate_finish_report_module "maintenance"' \
     "$ROOT/modules/maintenance/maintenance_audit.sh"; then
     pass "Security and maintenance write full reports with compact digests"
 else
     fail "Security or maintenance report capture is missing"
 fi
 
-if grep -q 'KNOWNSTATE_OVERVIEW_MODE' \
-    "$ROOT/modules/security/security_audit.sh" \
-    && grep -q 'KNOWNSTATE_OVERVIEW_MODE' \
-    "$ROOT/modules/maintenance/maintenance_audit.sh"; then
+if grep -q 'KNOWNSTATE_OVERVIEW_MODE' "$ROOT/lib/common.sh" \
+    && grep -q 'knownstate_finish_report_module' "$ROOT/lib/common.sh"; then
     pass "Security and maintenance honour the overview-mode guard"
 else
     fail "Overview-mode guard is missing"
@@ -869,10 +870,10 @@ for entry in \
     module="${entry%%|*}"
     module_script="${entry#*|}"
 
-    if grep -q "knownstate_report_module \"$module\"" "$module_script" \
-        && grep -q -- '--full' "$module_script" \
-        && grep -q -- '--quiet' "$module_script" \
-        && grep -q 'KNOWNSTATE_OVERVIEW_MODE' "$module_script"; then
+    if grep -q "knownstate_finish_report_module \"$module\"" "$module_script" \
+        && grep -q 'knownstate_parse_report_args' "$module_script" \
+        && grep -q -- '--full|--quiet|--json' "$ROOT/lib/common.sh" \
+        && grep -q 'KNOWNSTATE_OVERVIEW_MODE' "$ROOT/lib/common.sh"; then
         pass "Report capture wired: $module"
     else
         fail "Report capture missing: $module"
@@ -1146,9 +1147,10 @@ fi
 
 missing_notify_flags=""
 for module in health/health_check.sh boot/boot_audit.sh network/network_audit.sh storage/storage_audit.sh hardware/hardware_audit.sh security/security_audit.sh packages/package_audit.sh maintenance/maintenance_audit.sh; do
-    grep -q -- '--notify)' "$ROOT/modules/$module" || missing_notify_flags+="$module "
+    grep -q 'knownstate_parse_report_args' "$ROOT/modules/$module" || missing_notify_flags+="$module "
 done
 if [[ -z "$missing_notify_flags" ]] \
+    && grep -q -- '--notify)' "$ROOT/lib/common.sh" \
     && grep -q -- '--notify' "$ROOT/modules/overview/overview.sh" \
     && grep -q -- '--notify' "$ROOT/modules/storage/duplicate_scan.py" \
     && grep -q -- '--json|--full|--quiet' "$ROOT/knownstate"; then
@@ -1160,10 +1162,12 @@ fi
 json_modules=""
 for module in health/health_check.sh boot/boot_audit.sh network/network_audit.sh \
     storage/storage_audit.sh hardware/hardware_audit.sh security/security_audit.sh \
-    packages/package_audit.sh maintenance/maintenance_audit.sh overview/overview.sh; do
-    grep -q -- '--json' "$ROOT/modules/$module" || json_modules+="$module "
+    packages/package_audit.sh maintenance/maintenance_audit.sh; do
+    grep -q 'knownstate_parse_report_args' "$ROOT/modules/$module" || json_modules+="$module "
 done
 if [[ -z "$json_modules" ]] \
+    && grep -q -- '--json' "$ROOT/modules/overview/overview.sh" \
+    && grep -q -- '--json' "$ROOT/lib/common.sh" \
     && grep -q 'render-json' "$ROOT/lib/findings_engine.py" \
     && grep -q 'knownstate_resolve_terminal_detail' "$ROOT/lib/common.sh" \
     && grep -q -- '--multi-module' "$ROOT/modules/overview/overview.sh" \
@@ -1188,6 +1192,59 @@ if (( json_quiet_status == 2 )) && (( json_full_status == 2 )) \
     pass "--json emits parseable JSON and rejects --quiet/--full with exit 2"
 else
     fail "--json output or conflicting-flag exit codes are broken"
+fi
+
+if grep -q '^knownstate_parse_report_args()' "$ROOT/lib/common.sh" \
+    && grep -q '^knownstate_finish_report_module()' "$ROOT/lib/common.sh" \
+    && ! grep -q 'KNOWNSTATE_DECLARED_PLACEHOLDERS' "$ROOT/lib/common.sh" \
+    && ! grep -q 'list-placeholders' "$ROOT/lib/common.sh"; then
+    pass "Shared report helpers are extracted and the dead placeholder call is gone"
+else
+    fail "Shared report helpers are missing or the dead placeholder call remains"
+fi
+
+if ! grep -q '^mkdir -p ' "$ROOT/lib/common.sh" \
+    && grep -q 'dirname -- "$KNOWNSTATE_LOG_FILE"' "$ROOT/lib/common.sh" \
+    && grep -q '^knownstate_init()' "$ROOT/lib/common.sh"; then
+    pass "Common library no longer creates directories at source time"
+else
+    fail "lib/common.sh still creates directories when sourced"
+fi
+
+if grep -q 'KNOWNSTATE_SNAPSHOT_DIR' "$ROOT/lib/baseline_engine.py" \
+    && grep -q 'os.replace' "$ROOT/lib/baseline_engine.py" \
+    && grep -q 'KNOWNSTATE_SNAPSHOT_DIR' "$ROOT/lib/drift_engine.py" \
+    && grep -q 'os.replace' "$ROOT/lib/drift_engine.py"; then
+    pass "Snapshot engines honor KNOWNSTATE_SNAPSHOT_DIR and write atomically"
+else
+    fail "Snapshot path override or atomic writes are missing"
+fi
+
+if grep -q 'PIPESTATUS\[0\]' "$ROOT/modules/overview/overview.sh" \
+    && grep -q 'KNOWNSTATE_OVERVIEW_MODULE_FAILED' "$ROOT/modules/overview/overview.sh" \
+    && grep -q 'KNOWNSTATE_OVERVIEW_MODULE_FAILED' "$ROOT/config/diagnostic_catalog.json" \
+    && grep -q 'KNOWNSTATE_OVERVIEW_MODULE_ROOT' "$ROOT/modules/overview/overview.sh"; then
+    pass "Overview reports failed or missing audit modules as findings"
+else
+    fail "Overview failure detection or catalog entry is missing"
+fi
+
+if grep -q 'decode_fstab_path' "$ROOT/modules/storage/storage_audit.sh" \
+    && grep -qF '\040' "$ROOT/modules/storage/storage_audit.sh" \
+    && grep -q 'findmnt -rn --target "$mount_target"' \
+        "$ROOT/modules/storage/storage_audit.sh" \
+    && grep -q 'strip_inline_comment' "$ROOT/lib/report_retention.py"; then
+    pass "fstab octal escapes and retention inline comments are decoded"
+else
+    fail "fstab escape decoding or retention comment stripping is missing"
+fi
+
+if [[ "$(grep -cE '^[[:space:]]*maintenance\)' "$ROOT/scripts/knownstate-completion.bash")" -eq 1 ]] \
+    && ! grep -qE -- '--clean.*--json|--json.*--clean' \
+        "$ROOT/scripts/knownstate-completion.bash"; then
+    pass "Completion has one maintenance branch and no unsupported duplicates --json"
+else
+    fail "Completion still duplicates maintenance or offers duplicates --json"
 fi
 
 if grep -q 'Path(__file__).resolve()' "$ROOT/lib/report_retention.py" \

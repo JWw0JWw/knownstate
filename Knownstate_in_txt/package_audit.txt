@@ -23,26 +23,8 @@ if [[ -n "${KNOWNSTATE_PACKAGES_NO_AUTORUN:-}" ]]; then
     return 0 2>/dev/null || exit 0
 fi
 
-while (( $# > 0 )); do
-    case "$1" in
-        --full|--quiet|--json)
-            knownstate_resolve_terminal_detail "${1#--}" || exit 2
-            ;;
-        --notify)
-            KNOWNSTATE_NOTIFY_REQUESTED=1
-            ;;
-        help|-h|--help)
-            info "Usage: knownstate packages [--json|--full|--quiet] [--notify]"
-            exit 0
-            ;;
-        *)
-            error "Unexpected package arguments: $*"
-            info "Usage: knownstate packages [--json|--full|--quiet] [--notify]"
-            exit 2
-            ;;
-    esac
-    shift
-done
+knownstate_parse_report_args "package" \
+    "knownstate packages [--json|--full|--quiet] [--notify]" "" "$@"
 
 # Start findings only after flags validate so invalid usage leaks nothing.
 init_findings "packages"
@@ -151,11 +133,5 @@ run_package_audit() {
     check_package_inventory
 }
 
-if [[ "${KNOWNSTATE_OVERVIEW_MODE:-0}" == "1" ]]; then
-    # overview.sh composes the master report; keep this capture unchanged.
-    run_package_audit
-    finalize_findings
-else
-    knownstate_report_module "packages" "KNOWNSTATE PACKAGES AUDIT" \
-        run_package_audit "knownstate packages --full"
-fi
+knownstate_finish_report_module "packages" "KNOWNSTATE PACKAGES AUDIT" \
+    run_package_audit "knownstate packages --full"

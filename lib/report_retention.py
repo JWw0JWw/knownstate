@@ -84,6 +84,38 @@ def default_settings_path():
     )
 
 
+def strip_inline_comment(value):
+    """Remove an unquoted # comment from a settings value."""
+
+    result = []
+    quote = ""
+    escaped = False
+
+    for char in value:
+        if escaped:
+            result.append(char)
+            escaped = False
+            continue
+        if char == "\\" and quote != "'":
+            result.append(char)
+            escaped = True
+            continue
+        if quote:
+            result.append(char)
+            if char == quote:
+                quote = ""
+            continue
+        if char in ("'", '"'):
+            quote = char
+            result.append(char)
+            continue
+        if char == "#":
+            break
+        result.append(char)
+
+    return "".join(result).strip()
+
+
 def load_settings(settings_path):
     """Read numeric retention keys, then host overrides in local.conf."""
 
@@ -116,7 +148,7 @@ def load_settings(settings_path):
                 continue
 
             key = match.group("key")
-            value = match.group("value").strip().strip('"').strip("'")
+            value = strip_inline_comment(match.group("value")).strip('"').strip("'")
 
             # Empty values intentionally fall back to the built-in default.
             if not value:

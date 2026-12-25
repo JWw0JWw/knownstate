@@ -70,18 +70,12 @@ clean-reports update-index upgrade help"
             return 0
             ;;
         duplicates)
-            COMPREPLY=( $(compgen -W "--clean --progress --json --full --quiet --notify help" -- "$cur") )
+            COMPREPLY=( $(compgen -W "--clean --progress --full --quiet --notify help" -- "$cur") )
             return 0
             ;;
         health|boot|network|storage|hardware|security|packages|diagnostics|investigate)
             COMPREPLY=( $(compgen -W "--json --full --quiet --notify help" -- "$cur") )
             return 0
-            ;;
-        maintenance)
-            if (( COMP_CWORD == 2 )); then
-                COMPREPLY=( $(compgen -W "$maintenance_actions --json --full --quiet --notify" -- "$cur") )
-                return 0
-            fi
             ;;
     esac
 

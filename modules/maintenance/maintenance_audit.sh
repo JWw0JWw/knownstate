@@ -25,16 +25,7 @@ REPORT_RETENTION_DAYS="${REPORT_RETENTION_DAYS:-30}"
 
 # Reject unexpected arguments before any findings file or report is created.
 # `help` stays valid because `knownstate maintenance help` forwards it here.
-while (( $# > 0 )); do
-    case "$1" in
-        --full|--quiet|--json)
-            knownstate_resolve_terminal_detail "${1#--}" || exit 2
-            ;;
-        --notify)
-            KNOWNSTATE_NOTIFY_REQUESTED=1
-            ;;
-        help|-h|--help)
-            cat <<'HELP'
+maintenance_audit_help=$(cat <<'HELP'
 KNOWNSTATE MAINTENANCE AUDIT
 
 Usage:
@@ -47,16 +38,10 @@ Usage:
 
 Read-only audit of reclaimable space and pending updates.
 HELP
-            exit 0
-            ;;
-        *)
-            error "Unexpected maintenance audit arguments: $*"
-            info "Usage: knownstate maintenance [audit] [--json|--full|--quiet] [--notify]"
-            exit 2
-            ;;
-    esac
-    shift
-done
+)
+knownstate_parse_report_args "maintenance audit" \
+    "knownstate maintenance [audit] [--json|--full|--quiet] [--notify]" \
+    "$maintenance_audit_help" "$@"
 
 init_findings "maintenance"
 
@@ -248,11 +233,5 @@ run_maintenance_audit() {
     check_expired_reports
 }
 
-if [[ "${KNOWNSTATE_OVERVIEW_MODE:-0}" == "1" ]]; then
-    # overview.sh composes the master report; keep this capture unchanged.
-    run_maintenance_audit
-    finalize_findings
-else
-    knownstate_report_module "maintenance" "KNOWNSTATE MAINTENANCE AUDIT" \
-        run_maintenance_audit "knownstate maintenance audit --full"
-fi
+knownstate_finish_report_module "maintenance" "KNOWNSTATE MAINTENANCE AUDIT" \
+    run_maintenance_audit "knownstate maintenance audit --full"

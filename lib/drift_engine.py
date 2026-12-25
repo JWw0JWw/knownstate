@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -21,8 +22,43 @@ from typing import Any, Dict, List, Optional
 KNOWNSTATE_ROOT = Path(
     os.environ.get("KNOWNSTATE_ROOT") or Path(__file__).resolve().parent.parent
 )
-BASELINE_FILE = KNOWNSTATE_ROOT / "snapshots" / "software_baseline.json"
-SECURITY_BASELINE_FILE = KNOWNSTATE_ROOT / "snapshots" / "security_baseline.json"
+
+
+def snapshot_dir() -> Path:
+    override = os.environ.get("KNOWNSTATE_SNAPSHOT_DIR")
+    if override:
+        return Path(override)
+    return KNOWNSTATE_ROOT / "snapshots"
+
+
+def baseline_file() -> Path:
+    return snapshot_dir() / "software_baseline.json"
+
+
+def security_baseline_file() -> Path:
+    return snapshot_dir() / "security_baseline.json"
+
+
+def write_json_atomic(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            dir=str(path.parent),
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2)
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
 
 SECURITY_GROUPS = ("sudo", "admin")
 SECURITY_CONFIG_FILES = (
@@ -137,10 +173,10 @@ def diff_dict(old: Dict[str, str], new: Dict[str, str]) -> Dict[str, List[str]]:
 def analyze_drift(findings_path: Optional[Path] = None, update_baseline: bool = True) -> str:
     current = collect_state()
     out: List[str] = ["\n--- Software Inventory & Persistence Drift ---"]
+    baseline = baseline_file()
 
-    if not BASELINE_FILE.is_file():
-        BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        BASELINE_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
+    if not baseline.is_file():
+        write_json_atomic(baseline, current)
         out.append(f"[INFO] Initial software & persistence baseline recorded ({current['timestamp']}).")
         out.append(
             f"[INFO] Tracked: {len(current['deb'])} DEB packages, "
@@ -151,7 +187,7 @@ def analyze_drift(findings_path: Optional[Path] = None, update_baseline: bool = 
         return "\n".join(out)
 
     try:
-        previous = json.loads(BASELINE_FILE.read_text(encoding="utf-8"))
+        previous = json.loads(baseline.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         previous = {}
 
@@ -202,8 +238,7 @@ def analyze_drift(findings_path: Optional[Path] = None, update_baseline: bool = 
                        f"DEB:+{len(deb_diff['added'])}/~{len(deb_diff['updated'])}/-{len(deb_diff['removed'])}, Units:+{len(added_units)}/-{len(removed_units)}")
 
     if update_baseline:
-        BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        BASELINE_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
+        write_json_atomic(baseline, current)
 
     return "\n".join(out)
 
@@ -279,12 +314,10 @@ def analyze_security_state() -> str:
 
     current = collect_security_state()
     lines: List[str] = []
+    baseline = security_baseline_file()
 
-    if not SECURITY_BASELINE_FILE.is_file():
-        SECURITY_BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        SECURITY_BASELINE_FILE.write_text(
-            json.dumps(current, indent=2), encoding="utf-8"
-        )
+    if not baseline.is_file():
+        write_json_atomic(baseline, current)
 
         if current["groups"]:
             lines.append(
@@ -302,7 +335,7 @@ def analyze_security_state() -> str:
 
     try:
         previous = json.loads(
-            SECURITY_BASELINE_FILE.read_text(encoding="utf-8")
+            baseline.read_text(encoding="utf-8")
         )
     except (OSError, ValueError):
         previous = {}
@@ -362,8 +395,9 @@ def main() -> int:
     elif cmd == "preview":
         print(analyze_drift(None, update_baseline=False))
     elif cmd == "reset":
-        if BASELINE_FILE.exists():
-            BASELINE_FILE.unlink()
+        baseline = baseline_file()
+        if baseline.exists():
+            baseline.unlink()
         print(analyze_drift(None, update_baseline=True))
     else:
         print(
