@@ -1,0 +1,1335 @@
+#!/usr/bin/env python3
+
+# ============================================================
+# KNOWNSTATE - Fast Python Engine Unit Tests
+# File: tests/test_engines.py
+# Version: 0.8.1
+# Standard-library unittest coverage for lib/ engines.
+# Runs in under two seconds and never writes live runtime state.
+# ============================================================
+
+import contextlib
+import io
+import json
+import os
+import stat
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+LIB_DIR = ROOT / "lib"
+if str(LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(LIB_DIR))
+
+import baseline_engine  # noqa: E402
+import drift_engine  # noqa: E402
+import findings_engine  # noqa: E402
+import notify_engine  # noqa: E402
+import report_retention  # noqa: E402
+import timer_engine  # noqa: E402
+
+CATALOG = ROOT / "config" / "diagnostic_catalog.json"
+
+
+def capture(function, *args, **kwargs):
+    """Call function while capturing stdout and stderr."""
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        result = function(*args, **kwargs)
+    return result, stdout.getvalue(), stderr.getvalue()
+
+
+class EngineTestCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="knownstate_engines_")
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+
+        env = {
+            "KNOWNSTATE_LOG_FILE": str(self.tmp / "knownstate.log"),
+            "KNOWNSTATE_SNAPSHOT_DIR": str(self.tmp / "snapshots"),
+            "KNOWNSTATE_NOTIFY_STATE_DIR": str(self.tmp / "notifications"),
+            "KNOWNSTATE_REPORTS_DIR": str(self.tmp / "reports"),
+            "KNOWNSTATE_SETTINGS_FILE": str(ROOT / "config" / "settings.conf"),
+        }
+        env_patch = mock.patch.dict(os.environ, env)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
+    def write_findings(self, name, rows):
+        path = self.tmp / name
+        lines = []
+        for severity, finding_id, module, message, context in rows:
+            lines.append(
+                "\t".join(
+                    [
+                        "2026-01-01 00:00:00",
+                        module,
+                        severity,
+                        finding_id,
+                        message,
+                        "",
+                        context,
+                    ]
+                )
+            )
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return path
+
+
+class FindingsEngineTests(EngineTestCase):
+    def write_catalog(self, name, findings, allowed=("UNIT", "SCOPE_FLAG")):
+        path = self.tmp / name
+        payload = {
+            "schema_version": "1.1",
+            "placeholder_schema": {"allowed": list(allowed)},
+            "findings": findings,
+        }
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def minimal_finding(self, **overrides):
+        entry = {
+            "category": "test",
+            "default_severity": "PASS",
+            "title": "Test finding",
+            "significance": "Used by the unit test suite.",
+            "diagnostics": ["echo ok"],
+        }
+        entry.update(overrides)
+        return entry
+
+    def assert_catalog_error(
+        self, name, findings, message, allowed=("UNIT", "SCOPE_FLAG")
+    ):
+        path = self.write_catalog(name, findings, allowed)
+        status, _stdout, stderr = capture(findings_engine.validate_catalog, path)
+        self.assertEqual(status, 1)
+        self.assertIn(message, stderr)
+
+    def test_catalog_validation_valid_and_invalid(self):
+        status, stdout, _stderr = capture(
+            findings_engine.validate_catalog, CATALOG
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("Catalog valid:", stdout)
+
+        valid = self.write_catalog(
+            "valid.json", {"KNOWNSTATE_TEST_OK": self.minimal_finding()}
+        )
+        status, stdout, _stderr = capture(findings_engine.validate_catalog, valid)
+        self.assertEqual(status, 0)
+        self.assertIn("Catalog valid: 1 finding definitions verified.", stdout)
+
+        self.assert_catalog_error(
+            "bad-severity.json",
+            {"KNOWNSTATE_TEST_OK": self.minimal_finding(default_severity="LOUD")},
+            "invalid severity",
+        )
+        self.assert_catalog_error(
+            "missing-keys.json",
+            {
+                "KNOWNSTATE_TEST_OK": {
+                    "category": "test",
+                    "default_severity": "PASS",
+                    "title": "Test",
+                }
+            },
+            "missing keys",
+        )
+        self.assert_catalog_error(
+            "undeclared.json",
+            {
+                "KNOWNSTATE_TEST_OK": self.minimal_finding(
+                    diagnostics=["echo {NOT_DECLARED}"]
+                )
+            },
+            "Undeclared placeholders",
+        )
+        self.assert_catalog_error(
+            "no-schema.json",
+            {"KNOWNSTATE_TEST_OK": self.minimal_finding()},
+            "placeholder_schema.allowed",
+            allowed=(),
+        )
+
+        malformed = self.tmp / "malformed.json"
+        malformed.write_text("{ not json", encoding="utf-8")
+        status, _stdout, stderr = capture(
+            findings_engine.validate_catalog, malformed
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("Invalid JSON", stderr)
+
+        status, _stdout, stderr = capture(
+            findings_engine.validate_catalog, self.tmp / "missing.json"
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("Catalog not found", stderr)
+
+    def test_severity_ranking(self):
+        expected = {
+            "CRITICAL": 4,
+            "WARN": 3,
+            "NOTICE": 2,
+            "INFO": 1,
+            "PASS": 0,
+        }
+        for severity, rank in expected.items():
+            finding = findings_engine.Finding(
+                "2026-01-01 00:00:00",
+                "health",
+                severity,
+                "KNOWNSTATE_TEST_OK",
+                "message",
+            )
+            self.assertEqual(finding.rank, rank, severity)
+
+        unknown = findings_engine.Finding(
+            "2026-01-01 00:00:00",
+            "health",
+            "OTHER",
+            "KNOWNSTATE_TEST_OK",
+            "message",
+        )
+        self.assertEqual(unknown.rank, 1)
+
+        self.assertTrue(
+            findings_engine.determine_overall_status(
+                {"CRITICAL": 1, "WARN": 2, "NOTICE": 3}
+            ).startswith("CRITICAL")
+        )
+        self.assertTrue(
+            findings_engine.determine_overall_status(
+                {"CRITICAL": 0, "WARN": 1, "NOTICE": 3}
+            ).startswith("REVIEW")
+        )
+        self.assertTrue(
+            findings_engine.determine_overall_status(
+                {"CRITICAL": 0, "WARN": 0, "NOTICE": 1}
+            ).startswith("HEALTHY (Notices")
+        )
+        self.assertEqual(
+            findings_engine.determine_overall_status(
+                {"CRITICAL": 0, "WARN": 0, "NOTICE": 0}
+            ),
+            "HEALTHY",
+        )
+
+    def test_placeholder_substitution_unit_and_scope(self):
+        system = findings_engine.substitute_placeholders(
+            "systemctl {SCOPE_FLAG} status {UNIT} --no-pager -l",
+            {"UNIT": "demo.service"},
+        )
+        self.assertEqual(system, "systemctl status demo.service --no-pager -l")
+
+        user = findings_engine.substitute_placeholders(
+            "journalctl {SCOPE_FLAG} -u {UNIT} -n 50 --no-pager",
+            {"UNIT": "demo.service", "SCOPE_FLAG": "--user"},
+        )
+        self.assertEqual(
+            user, "journalctl --user -u demo.service -n 50 --no-pager"
+        )
+
+        # A UNIT-only fallback leaves SCOPE_FLAG empty; double spaces collapse.
+        trailing = findings_engine.substitute_placeholders(
+            "journalctl -u {UNIT} {SCOPE_FLAG}", {"UNIT": "demo.service"}
+        )
+        self.assertEqual(trailing, "journalctl -u demo.service")
+        self.assertNotIn("  ", trailing)
+
+    def test_render_digest_compact_and_quiet(self):
+        findings_path = self.write_findings(
+            "digest.tsv",
+            [
+                (
+                    "PASS",
+                    "KNOWNSTATE_DISK_SPACE_OK",
+                    "health",
+                    "Root disk usage is healthy",
+                    "",
+                ),
+                (
+                    "NOTICE",
+                    "KNOWNSTATE_APT_CACHE_LARGE",
+                    "health",
+                    "APT cache is large",
+                    "",
+                ),
+                (
+                    "WARN",
+                    "KNOWNSTATE_SERVICE_FAILURE",
+                    "health",
+                    "Unit failed",
+                    "UNIT=demo.service",
+                ),
+            ],
+        )
+
+        compact = findings_engine.render_digest(
+            "compact",
+            findings_path,
+            CATALOG,
+            "/tmp/report.txt",
+            "KNOWNSTATE HEALTH",
+            "knownstate health --full",
+        )
+        self.assertIn("Overall Status : REVIEW (Warnings Detected)", compact)
+        self.assertIn("Summary Counts : 1 Passed | 0 Info | 1 Notice", compact)
+        self.assertIn("1 Warnings | 0 Critical | 2 Actionable", compact)
+        self.assertIn("Report         : /tmp/report.txt", compact)
+        self.assertIn("CONCERNS (2)", compact)
+        self.assertIn(
+            "[WARN] KNOWNSTATE_SERVICE_FAILURE (health) Unit failed", compact
+        )
+        self.assertIn("\u2192 systemctl restart demo.service", compact)
+        self.assertIn(
+            "\u2192 knownstate investigate KNOWNSTATE_SERVICE_FAILURE", compact
+        )
+        self.assertIn("Full detail: knownstate health --full", compact)
+
+        quiet = findings_engine.render_digest(
+            "quiet",
+            findings_path,
+            CATALOG,
+            "/tmp/report.txt",
+            "KNOWNSTATE HEALTH",
+        )
+        lines = quiet.splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(
+            lines[0],
+            "KNOWNSTATE HEALTH: REVIEW \u00b7 1 warnings, 0 critical, 2 actionable",
+        )
+        self.assertEqual(lines[1], "Report: /tmp/report.txt")
+
+    def test_render_investigate_plain_english_and_placeholders(self):
+        status, system, _stderr = capture(
+            findings_engine.render_investigate,
+            ["KNOWNSTATE_SERVICE_FAILURE", "UNIT=demo.service"],
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("Significance :", system)
+        self.assertIn("In Plain English :", system)
+        self.assertLess(
+            system.index("Significance :"), system.index("In Plain English :")
+        )
+        self.assertIn("demo.service", system.split("In Plain English :", 1)[1])
+        self.assertIn("systemctl status demo.service --no-pager -l", system)
+        self.assertIn("journalctl -u demo.service -n 50 --no-pager", system)
+        self.assertNotIn("journalctl -u --user", system)
+        self.assertNotIn("{UNIT}", system)
+        self.assertNotIn("{SCOPE_FLAG}", system)
+
+        status, user, _stderr = capture(
+            findings_engine.render_investigate,
+            [
+                "KNOWNSTATE_SERVICE_FAILURE",
+                "UNIT=demo.service",
+                "SCOPE_FLAG=--user",
+            ],
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("systemctl --user status demo.service --no-pager -l", user)
+        self.assertIn(
+            "journalctl --user -u demo.service -n 50 --no-pager", user
+        )
+        self.assertNotIn("journalctl -u --user", user)
+
+        status, output, _stderr = capture(
+            findings_engine.render_investigate, ["KNOWNSTATE_NOT_A_REAL_ID"]
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("Unknown Finding ID", output)
+
+        status, _output, stderr = capture(
+            findings_engine.render_investigate, []
+        )
+        self.assertEqual(status, 2)
+        self.assertIn("Usage:", stderr)
+
+    def test_render_json_schema(self):
+        findings_path = self.write_findings(
+            "json.tsv",
+            [
+                (
+                    "PASS",
+                    "KNOWNSTATE_DISK_SPACE_OK",
+                    "health",
+                    "Disk looks fine",
+                    "",
+                ),
+                (
+                    "NOTICE",
+                    "KNOWNSTATE_APT_CACHE_LARGE",
+                    "health",
+                    "Cache is large",
+                    "",
+                ),
+                (
+                    "WARN",
+                    "KNOWNSTATE_SERVICE_FAILURE",
+                    "health",
+                    "Unit failed",
+                    "UNIT=demo.service",
+                ),
+            ],
+        )
+
+        document = json.loads(
+            findings_engine.render_json(
+                findings_path,
+                CATALOG,
+                "/tmp/report.txt",
+                "knownstate health",
+                multi_module=True,
+            )
+        )
+
+        self.assertEqual(document["schema_version"], "1.0")
+        self.assertEqual(document["tool"], "knownstate")
+        self.assertEqual(document["version"], findings_engine.TOOL_VERSION)
+        self.assertEqual(document["command"], "knownstate health")
+        self.assertEqual(
+            document["overall_status"], "REVIEW (Warnings Detected)"
+        )
+        self.assertEqual(document["report_path"], "/tmp/report.txt")
+        self.assertEqual(
+            document["counts"],
+            {
+                "passed": 1,
+                "info": 0,
+                "notice": 1,
+                "warn": 1,
+                "critical": 0,
+                "actionable": 2,
+            },
+        )
+        self.assertEqual(
+            document["modules"],
+            [
+                {
+                    "module": "health",
+                    "passed": 1,
+                    "info": 0,
+                    "notice": 1,
+                    "warn": 1,
+                    "critical": 0,
+                    "actionable": 2,
+                }
+            ],
+        )
+
+        ranks = [
+            findings_engine.SEVERITY_ORDER[item["severity"]]
+            for item in document["findings"]
+        ]
+        self.assertEqual(ranks, sorted(ranks, reverse=True))
+        self.assertEqual(
+            [item["id"] for item in document["findings"]],
+            [
+                "KNOWNSTATE_SERVICE_FAILURE",
+                "KNOWNSTATE_APT_CACHE_LARGE",
+                "KNOWNSTATE_DISK_SPACE_OK",
+            ],
+        )
+
+        warn = document["findings"][0]
+        self.assertEqual(warn["severity"], "WARN")
+        self.assertEqual(warn["module"], "health")
+        self.assertEqual(warn["context"], {"UNIT": "demo.service"})
+        self.assertTrue(warn["actionable"])
+        self.assertEqual(warn["remediation_level"], 3)
+        self.assertEqual(
+            warn["remediation_command"], "systemctl restart demo.service"
+        )
+        self.assertEqual(
+            warn["investigate_command"],
+            "knownstate investigate KNOWNSTATE_SERVICE_FAILURE",
+        )
+        self.assertTrue(warn["title"])
+        self.assertTrue(warn["category"])
+
+        single = json.loads(
+            findings_engine.render_json(
+                findings_path,
+                CATALOG,
+                "/tmp/report.txt",
+                "knownstate health",
+            )
+        )
+        self.assertEqual(single["modules"], [])
+
+
+class ReportRetentionTests(EngineTestCase):
+    def write_report(self, directory, name, mtime=None):
+        path = Path(directory) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("report\n", encoding="utf-8")
+        if mtime is not None:
+            os.utime(path, (mtime, mtime))
+        return path
+
+    def today_start(self):
+        now = time.localtime()
+        return time.mktime(
+            (now.tm_year, now.tm_mon, now.tm_mday, 0, 0, 0, 0, 0, -1)
+        )
+
+    def test_age_cutoff_and_zero_day(self):
+        reports = self.tmp / "age-reports"
+        midnight = self.today_start()
+        old = self.write_report(
+            reports, "health_20251101_000000.txt", midnight - (40 * 86400)
+        )
+        self.write_report(reports, "health_20260101_000000.txt", midnight - 3600)
+        self.write_report(reports, "health_20260102_000000.txt", midnight + 60)
+
+        eligible = report_retention.collect_eligible(
+            reports, ("health",), 30, {}, {}
+        )
+        self.assertEqual(eligible, [old])
+
+        # REPORT_RETENTION_DAYS=0 comes from settings and keeps today's report.
+        zero_dir = self.tmp / "zero-reports"
+        zero_old = self.write_report(
+            zero_dir, "health_20251101_000000.txt", midnight - 86400
+        )
+        zero_today = self.write_report(
+            zero_dir, "health_20260102_000000.txt", midnight + 60
+        )
+        settings = self.tmp / "zero-settings.conf"
+        settings.write_text("REPORT_RETENTION_DAYS=0\n", encoding="utf-8")
+        values, warnings = report_retention.load_settings(settings)
+        self.assertEqual(values, {"REPORT_RETENTION_DAYS": 0})
+        self.assertEqual(warnings, [])
+        removed, failed = report_retention.prune_type(
+            zero_dir, "health", settings_path=settings, quiet=True
+        )
+        self.assertEqual((removed, failed), (1, 0))
+        self.assertFalse(zero_old.exists())
+        self.assertTrue(zero_today.exists())
+
+    def test_per_type_count_cap_and_zero_disables(self):
+        reports = self.tmp / "count-reports"
+        for index in range(5):
+            self.write_report(
+                reports, f"health_2026010{index + 1}_000000.txt"
+            )
+        for index in range(3):
+            self.write_report(reports, f"boot_2026010{index + 1}_000000.txt")
+
+        settings = self.tmp / "count-settings.conf"
+        settings.write_text(
+            "MAX_REPORTS_HEALTH=2\nREPORT_RETENTION_DAYS=30\n",
+            encoding="utf-8",
+        )
+        values, warnings = report_retention.load_settings(settings)
+        self.assertEqual(warnings, [])
+        self.assertEqual(values["MAX_REPORTS_HEALTH"], 2)
+
+        eligible = report_retention.collect_eligible(
+            reports, ("health", "boot"), 30, {}, values
+        )
+        self.assertEqual(
+            [path.name for path in eligible],
+            [
+                "health_20260101_000000.txt",
+                "health_20260102_000000.txt",
+                "health_20260103_000000.txt",
+            ],
+        )
+
+        values["MAX_REPORTS_HEALTH"] = 0
+        disabled = report_retention.collect_eligible(
+            reports, ("health", "boot"), 30, {}, values
+        )
+        self.assertEqual(disabled, [])
+
+        # A per-type override passed to the engine wins over settings.
+        override = report_retention.collect_eligible(
+            reports, ("health",), 30, {"health": 1}, values
+        )
+        self.assertEqual(len(override), 4)
+
+    def test_paired_txt_csv_stem_deletion(self):
+        reports = self.tmp / "paired-reports"
+        old_txt = self.write_report(reports, "health_20260101_000000.txt")
+        old_csv = self.write_report(reports, "health_20260101_000000.csv")
+        new_txt = self.write_report(reports, "health_20260102_000000.txt")
+        new_csv = self.write_report(reports, "health_20260102_000000.csv")
+        other = self.write_report(reports, "overview_notes.txt")
+
+        eligible = report_retention.collect_eligible(
+            reports, ("health",), 30, {"health": 1}, {}
+        )
+        self.assertEqual(
+            eligible,
+            sorted([old_txt, old_csv], key=lambda path: path.name),
+        )
+        removed, failed = report_retention.remove_files(eligible, quiet=True)
+        self.assertEqual((removed, failed), (2, 0))
+        self.assertFalse(old_txt.exists())
+        self.assertFalse(old_csv.exists())
+        self.assertTrue(new_txt.exists())
+        self.assertTrue(new_csv.exists())
+        self.assertTrue(other.exists())
+
+        # Age eligibility requires every file in the paired stem to be old.
+        midnight = self.today_start()
+        age_dir = self.tmp / "paired-age"
+        old_part = self.write_report(
+            age_dir, "health_20251101_000000.txt", midnight - (40 * 86400)
+        )
+        fresh_part = self.write_report(
+            age_dir, "health_20251101_000000.csv", midnight + 60
+        )
+        self.assertEqual(
+            report_retention.collect_eligible(age_dir, ("health",), 30, {}, {}),
+            [],
+        )
+        os.utime(fresh_part, (midnight - (40 * 86400), midnight - (40 * 86400)))
+        both_old = report_retention.collect_eligible(
+            age_dir, ("health",), 30, {}, {}
+        )
+        self.assertEqual(
+            both_old, sorted([old_part, fresh_part], key=lambda path: path.name)
+        )
+
+    def test_inline_comment_stripping(self):
+        cases = {
+            "10 # keep ten": "10",
+            '"10" # keep ten': '"10"',
+            "'10' # keep ten": "'10'",
+            "'10 # keep' # drop": "'10 # keep'",
+            '"10 # keep" # drop': '"10 # keep"',
+            "  # full comment": "",
+            "10": "10",
+        }
+        for raw, expected in cases.items():
+            self.assertEqual(
+                report_retention.strip_inline_comment(raw), expected, raw
+            )
+
+        settings = self.tmp / "comment-settings.conf"
+        settings.write_text(
+            "\n".join(
+                [
+                    "# leading comment",
+                    "MAX_REPORTS_HEALTH=10 # keep ten",
+                    'REPORT_RETENTION_DAYS="7" # one week',
+                    "MAX_REPORTS_BOOT=3 # three boots",
+                    "MAX_REPORTS_NETWORK=not-a-number # invalid",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        values, warnings = report_retention.load_settings(settings)
+        self.assertEqual(
+            values,
+            {
+                "MAX_REPORTS_HEALTH": 10,
+                "REPORT_RETENTION_DAYS": 7,
+                "MAX_REPORTS_BOOT": 3,
+            },
+        )
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("MAX_REPORTS_NETWORK", warnings[0])
+
+    def test_local_conf_overrides_settings(self):
+        config_dir = self.tmp / "retention-config"
+        config_dir.mkdir()
+        settings = config_dir / "settings.conf"
+        settings.write_text(
+            "MAX_REPORTS_HEALTH=10\nREPORT_RETENTION_DAYS=30\n",
+            encoding="utf-8",
+        )
+        local = config_dir / "local.conf"
+        local.write_text(
+            "MAX_REPORTS_HEALTH=2 # host preference\nREPORT_RETENTION_DAYS=0\n",
+            encoding="utf-8",
+        )
+        values, warnings = report_retention.load_settings(settings)
+        self.assertEqual(warnings, [])
+        self.assertEqual(
+            values, {"MAX_REPORTS_HEALTH": 2, "REPORT_RETENTION_DAYS": 0}
+        )
+
+
+class NotifyEngineTests(EngineTestCase):
+    def test_first_run_baseline_and_recurring_suppression(self):
+        findings = self.write_findings(
+            "notify.tsv",
+            [
+                (
+                    "WARN",
+                    "KNOWNSTATE_SERVICE_FAILURE",
+                    "health",
+                    "Unit failed",
+                    "UNIT=demo.service",
+                )
+            ],
+        )
+        state_dir = self.tmp / "notify-state"
+
+        status, first, _stderr = capture(
+            notify_engine.notify_report,
+            "health",
+            findings,
+            "/tmp/health_report.txt",
+            catalog_path=CATALOG,
+            state_dir=state_dir,
+            deliver=True,
+            dry_run=True,
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("TITLE=Knownstate Health \u2014 REVIEW", first)
+        self.assertIn("URGENCY=normal", first)
+        self.assertIn("First report \u2014 baseline established.", first)
+        self.assertIn("New concerns (1):", first)
+        self.assertIn("[WARN] (health) Unit failed", first)
+        self.assertIn("Report: /tmp/health_report.txt", first)
+
+        state_file = state_dir / "health.json"
+        self.assertTrue(state_file.is_file())
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        self.assertEqual(len(state["signatures"]), 1)
+
+        status, second, _stderr = capture(
+            notify_engine.notify_report,
+            "health",
+            findings,
+            "/tmp/health_report.txt",
+            catalog_path=CATALOG,
+            state_dir=state_dir,
+            deliver=True,
+            dry_run=True,
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("No new concerns.", second)
+        self.assertNotIn("New concerns (", second)
+        self.assertNotIn("First report", second)
+        self.assertIn("URGENCY=normal", second)
+
+    def test_new_finding_reporting_and_urgency(self):
+        self.assertEqual(
+            notify_engine.notification_urgency({"CRITICAL": 1, "WARN": 4}),
+            "critical",
+        )
+        self.assertEqual(
+            notify_engine.notification_urgency({"CRITICAL": 0, "WARN": 1}),
+            "normal",
+        )
+        self.assertEqual(
+            notify_engine.notification_urgency(
+                {"CRITICAL": 0, "WARN": 0, "NOTICE": 2}
+            ),
+            "low",
+        )
+        self.assertEqual(notify_engine.notification_urgency({}), "low")
+
+        state_dir = self.tmp / "notify-new"
+        baseline = self.write_findings(
+            "baseline.tsv",
+            [
+                (
+                    "WARN",
+                    "KNOWNSTATE_SERVICE_FAILURE",
+                    "health",
+                    "Unit failed",
+                    "UNIT=demo.service",
+                )
+            ],
+        )
+        status, first, _stderr = capture(
+            notify_engine.notify_report,
+            "health",
+            baseline,
+            "/tmp/health_report.txt",
+            catalog_path=CATALOG,
+            state_dir=state_dir,
+            deliver=False,
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(first, "")
+        self.assertTrue((state_dir / "health.json").is_file())
+
+        with_new = self.write_findings(
+            "with-new.tsv",
+            [
+                (
+                    "WARN",
+                    "KNOWNSTATE_SERVICE_FAILURE",
+                    "health",
+                    "Unit failed",
+                    "UNIT=demo.service",
+                ),
+                (
+                    "CRITICAL",
+                    "KNOWNSTATE_DISK_SPACE_CRITICAL",
+                    "health",
+                    "Root disk is full",
+                    "use=98%",
+                ),
+            ],
+        )
+        status, second, _stderr = capture(
+            notify_engine.notify_report,
+            "health",
+            with_new,
+            "/tmp/health_report.txt",
+            catalog_path=CATALOG,
+            state_dir=state_dir,
+            deliver=True,
+            dry_run=True,
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("URGENCY=critical", second)
+        self.assertIn("TITLE=Knownstate Health \u2014 CRITICAL", second)
+        self.assertIn("New concerns (1):", second)
+        self.assertIn(
+            "[CRITICAL] (health) Root disk is full", second
+        )
+        self.assertNotIn("[WARN] (health) Unit failed", second)
+
+        # An empty baseline followed by a WARN-only report maps to normal.
+        warn_state = self.tmp / "notify-warn"
+        empty = self.write_findings("empty.tsv", [])
+        capture(
+            notify_engine.notify_report,
+            "health",
+            empty,
+            "/tmp/health_report.txt",
+            catalog_path=CATALOG,
+            state_dir=warn_state,
+            deliver=False,
+        )
+        warn_findings = self.write_findings(
+            "warn-only.tsv",
+            [
+                (
+                    "WARN",
+                    "KNOWNSTATE_SERVICE_FAILURE",
+                    "health",
+                    "Unit failed",
+                    "UNIT=demo.service",
+                )
+            ],
+        )
+        status, warn_output, _stderr = capture(
+            notify_engine.notify_report,
+            "health",
+            warn_findings,
+            "/tmp/health_report.txt",
+            catalog_path=CATALOG,
+            state_dir=warn_state,
+            deliver=True,
+            dry_run=True,
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("URGENCY=normal", warn_output)
+        self.assertIn("New concerns (1):", warn_output)
+
+    def test_duplicate_payload_summary(self):
+        state_dir = self.tmp / "notify-duplicates"
+        groups = [
+            {"sha256": "a" * 64, "size": 1024},
+            {"sha256": "b" * 64, "size": 2048},
+        ]
+        status, first, _stderr = capture(
+            notify_engine.notify_duplicates,
+            groups,
+            "/tmp/duplicates.csv",
+            total_files=4,
+            recoverable_bytes=3072,
+            state_dir=state_dir,
+            deliver=True,
+            dry_run=True,
+        )
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "TITLE=Knownstate Duplicate Scan \u2014 REVIEW", first
+        )
+        self.assertIn("URGENCY=normal", first)
+        self.assertIn(
+            "Groups 2 \u00b7 Files 4 \u00b7 Recoverable 3.00 KiB", first
+        )
+        self.assertIn("First report \u2014 baseline established.", first)
+        self.assertIn("New duplicate groups: 2", first)
+        self.assertIn("Report: /tmp/duplicates.csv", first)
+
+        state_file = state_dir / "duplicates.json"
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        self.assertEqual(len(state["signatures"]), 2)
+
+        status, second, _stderr = capture(
+            notify_engine.notify_duplicates,
+            groups,
+            "/tmp/duplicates.csv",
+            total_files=4,
+            recoverable_bytes=3072,
+            state_dir=state_dir,
+            deliver=True,
+            dry_run=True,
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("No new duplicate groups.", second)
+        self.assertNotIn("First report", second)
+        self.assertIn("URGENCY=low", second)
+
+
+class TimerEngineTests(EngineTestCase):
+    def test_interval_mapping_and_invalid_rejection(self):
+        with mock.patch.object(timer_engine.shutil, "which", return_value=None):
+            expected = {
+                "hourly": "*-*-* *:00:00",
+                "daily": "*-*-* 06:00:00",
+                "weekly": "Mon *-*-* 06:00:00",
+                "monthly": "*-*-01 06:00:00",
+                "OnCalendar=daily": "*-*-* 06:00:00",
+                "OnCalendar=*-*-* 03:30:00": "*-*-* 03:30:00",
+                "Mon *-*-* 04:15:00": "Mon *-*-* 04:15:00",
+            }
+            for raw, mapped in expected.items():
+                self.assertEqual(
+                    timer_engine.normalize_interval(raw), mapped, raw
+                )
+
+            for raw in ("", "   ", "every-week", "OnCalendar=", "daily\nweekly"):
+                with self.assertRaises(timer_engine.IntervalError, msg=raw):
+                    timer_engine.normalize_interval(raw)
+
+            self.assertEqual(timer_engine.validate_report("health"), "health")
+            with self.assertRaises(timer_engine.IntervalError):
+                timer_engine.validate_report("not-a-report")
+
+            with mock.patch.object(
+                sys,
+                "argv",
+                ["timer_engine.py", "to-oncalendar", "every-week"],
+            ):
+                status, _stdout, stderr = capture(timer_engine.main)
+        self.assertEqual(status, 2)
+        self.assertIn("ERROR:", stderr)
+
+    def test_unit_rendering_home_and_relocated_root(self):
+        home = "/home/tester"
+        service = timer_engine.render_service(
+            "health", f"{home}/Knownstate", home
+        )
+        self.assertIn(
+            'ExecStart="%h/Knownstate/knownstate" health --quiet', service
+        )
+        self.assertNotIn(home, service)
+        self.assertIn("Description=Knownstate scheduled health report", service)
+        self.assertIn("Type=oneshot", service)
+
+        relocated = timer_engine.render_service(
+            "overview", "/opt/KustomKnownstate", home
+        )
+        self.assertIn(
+            'ExecStart="/opt/KustomKnownstate/knownstate" overview --quiet',
+            relocated,
+        )
+        self.assertNotIn("%h", relocated)
+
+        maintenance = timer_engine.render_service(
+            "maintenance", f"{home}/Knownstate", home
+        )
+        self.assertIn("maintenance audit --quiet", maintenance)
+
+        timer = timer_engine.render_timer(
+            "health", timer_engine.normalize_interval("daily")
+        )
+        self.assertIn("OnCalendar=*-*-* 06:00:00", timer)
+        self.assertIn("Persistent=true", timer)
+        self.assertIn("Unit=knownstate-report-health.service", timer)
+        self.assertIn("WantedBy=timers.target", timer)
+
+    def test_set_notify_updates_local_conf_atomically(self):
+        config_dir = self.tmp / "timer-config"
+        config_dir.mkdir()
+        settings = config_dir / "settings.conf"
+        original_settings = (
+            "TIMER_NOTIFY_ENABLED=false\nREPORT_RETENTION_DAYS=30\n"
+        )
+        settings.write_text(original_settings, encoding="utf-8")
+
+        status, stdout, stderr = capture(
+            timer_engine.set_notify, str(settings), "on"
+        )
+        self.assertEqual(status, 0, stderr)
+        self.assertEqual(stdout, "true\n")
+        self.assertEqual(settings.read_text(encoding="utf-8"), original_settings)
+
+        local = config_dir / "local.conf"
+        self.assertTrue(local.is_file())
+        local_text = local.read_text(encoding="utf-8")
+        self.assertIn("# Local host overrides", local_text)
+        self.assertIn("TIMER_NOTIFY_ENABLED=true\n", local_text)
+        self.assertEqual(
+            sorted(path.name for path in config_dir.iterdir()),
+            ["local.conf", "settings.conf"],
+        )
+
+        status, stdout, _stderr = capture(
+            timer_engine.set_notify, str(settings), "off"
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(stdout, "false\n")
+        local_text = local.read_text(encoding="utf-8")
+        self.assertEqual(local_text.count("TIMER_NOTIFY_ENABLED="), 1)
+        self.assertIn("TIMER_NOTIFY_ENABLED=false\n", local_text)
+        self.assertEqual(settings.read_text(encoding="utf-8"), original_settings)
+
+        # Existing local.conf content is preserved while the key is replaced.
+        local.write_text(
+            'ALLOWED_EXTERNAL_PORTS="5353"\nTIMER_NOTIFY_ENABLED=false\n',
+            encoding="utf-8",
+        )
+        os.chmod(local, 0o600)
+        status, _stdout, _stderr = capture(
+            timer_engine.set_notify, str(settings), "on"
+        )
+        self.assertEqual(status, 0)
+        local_text = local.read_text(encoding="utf-8")
+        self.assertIn('ALLOWED_EXTERNAL_PORTS="5353"\n', local_text)
+        self.assertIn("TIMER_NOTIFY_ENABLED=true\n", local_text)
+        self.assertEqual(local_text.count("TIMER_NOTIFY_ENABLED="), 1)
+        self.assertEqual(stat.S_IMODE(local.stat().st_mode), 0o600)
+        self.assertEqual(settings.read_text(encoding="utf-8"), original_settings)
+
+        status, _stdout, stderr = capture(
+            timer_engine.set_notify, str(settings), "maybe"
+        )
+        self.assertEqual(status, 2)
+        self.assertIn("notify value must be 'on' or 'off'", stderr)
+        self.assertEqual(local.read_text(encoding="utf-8"), local_text)
+
+        # A failed atomic replace keeps the old file and removes the temp file.
+        with mock.patch.object(
+            timer_engine.os, "replace", side_effect=OSError("simulated")
+        ):
+            status, _stdout, stderr = capture(
+                timer_engine.set_notify, str(settings), "off"
+            )
+        self.assertEqual(status, 1)
+        self.assertIn("unable to update", stderr)
+        self.assertEqual(local.read_text(encoding="utf-8"), local_text)
+        self.assertEqual(
+            sorted(path.name for path in config_dir.iterdir()),
+            ["local.conf", "settings.conf"],
+        )
+        self.assertEqual(settings.read_text(encoding="utf-8"), original_settings)
+
+
+class BaselineDriftTests(EngineTestCase):
+    def snapshot(
+        self,
+        timestamp,
+        disk=50,
+        journal=100,
+        failed=(),
+        kernel="6.0.0",
+        deb_count=100,
+    ):
+        return {
+            "timestamp": timestamp,
+            "kernel": kernel,
+            "disk_pct": disk,
+            "inode_pct": 10,
+            "mem_pct": 20,
+            "swap_pct": 0,
+            "journal_mb": journal,
+            "deb_count": deb_count,
+            "failed_units": list(failed),
+        }
+
+    def read_findings(self, path):
+        rows = []
+        if not path.is_file():
+            return rows
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line:
+                continue
+            parts = line.split("\t")
+            while len(parts) < 7:
+                parts.append("")
+            rows.append(parts[:7])
+        return rows
+
+    def test_snapshot_history_cap(self):
+        path = self.tmp / "history" / "baseline_history.json"
+        for index in range(baseline_engine.MAX_HISTORY + 5):
+            baseline_engine.save_snapshot({"timestamp": str(index)}, path)
+
+        history = baseline_engine.load_history(path)
+        self.assertEqual(len(history), baseline_engine.MAX_HISTORY)
+        self.assertEqual(history[0]["timestamp"], "5")
+        self.assertEqual(history[-1]["timestamp"], "54")
+        self.assertEqual(
+            [item.name for item in path.parent.iterdir()],
+            ["baseline_history.json"],
+        )
+
+    def test_delta_alerts_disk_journal_failed_units(self):
+        findings_path = self.tmp / "trend_findings.tsv"
+        findings_path.write_text("", encoding="utf-8")
+        base = self.snapshot("2026-01-01 00:00:00")
+        grown = self.snapshot(
+            "2026-01-02 00:00:00",
+            disk=58,
+            journal=260,
+            failed=["user:demo.service"],
+        )
+
+        with mock.patch.object(
+            baseline_engine,
+            "collect_metrics",
+            side_effect=[base, grown, grown],
+        ):
+            first_output, _stdout, _stderr = capture(
+                baseline_engine.analyze_and_record,
+                findings_path,
+                persist=True,
+            )
+            self.assertIn("Initial baseline snapshot recorded", first_output)
+            history_path = (
+                self.tmp / "snapshots" / "baseline_history.json"
+            )
+            self.assertTrue(history_path.is_file())
+
+            second_output, _stdout, _stderr = capture(
+                baseline_engine.analyze_and_record,
+                findings_path,
+                persist=True,
+            )
+            self.assertIn(
+                "Root disk usage jumped by +8% since last baseline.",
+                second_output,
+            )
+            self.assertIn(
+                "Systemd journal grew by +160 MB since last baseline.",
+                second_output,
+            )
+            self.assertIn(
+                "New failed unit(s) since last baseline: user:demo.service",
+                second_output,
+            )
+
+            third_output, _stdout, _stderr = capture(
+                baseline_engine.analyze_and_record,
+                findings_path,
+                persist=True,
+            )
+            self.assertIn(
+                "System metrics are stable compared to previous baseline.",
+                third_output,
+            )
+
+        rows = self.read_findings(findings_path)
+        finding_ids = [row[3] for row in rows]
+        self.assertIn("KNOWNSTATE_TREND_STABLE", finding_ids)
+        self.assertIn("KNOWNSTATE_TREND_DISK_SPIKE", finding_ids)
+        self.assertIn("KNOWNSTATE_TREND_JOURNAL_SPIKE", finding_ids)
+        self.assertIn("KNOWNSTATE_TREND_NEW_FAILURES", finding_ids)
+        severities = {row[3]: row[2] for row in rows}
+        self.assertEqual(severities["KNOWNSTATE_TREND_DISK_SPIKE"], "WARN")
+        self.assertEqual(severities["KNOWNSTATE_TREND_JOURNAL_SPIKE"], "NOTICE")
+        self.assertEqual(severities["KNOWNSTATE_TREND_NEW_FAILURES"], "WARN")
+        self.assertEqual(severities["KNOWNSTATE_TREND_STABLE"], "PASS")
+        self.assertEqual(len(baseline_engine.load_history()), 3)
+
+    def test_drift_detection_deb_snap_unit_cron(self):
+        findings_path = self.tmp / "drift_findings.tsv"
+        findings_path.write_text("", encoding="utf-8")
+        first = {
+            "timestamp": "2026-01-01 00:00:00",
+            "deb": {"pkg-a": "1.0", "pkg-b": "2.0"},
+            "snap": {"firefox": "1 (rev 1)", "old": "1 (rev 1)"},
+            "enabled_units": ["ssh.service"],
+            "cron": {"user_crontab": "aaa"},
+        }
+        second = {
+            "timestamp": "2026-01-02 00:00:00",
+            "deb": {"pkg-a": "1.1", "pkg-c": "3.0"},
+            "snap": {"firefox": "2 (rev 2)", "code": "3 (rev 3)"},
+            "enabled_units": [
+                "ssh.service",
+                "user:knownstate-report-health.timer",
+            ],
+            "cron": {"user_crontab": "bbb"},
+        }
+        third = dict(second)
+
+        with mock.patch.object(
+            drift_engine, "collect_state", side_effect=[first, second, third]
+        ):
+            baseline_output, _stdout, _stderr = capture(
+                drift_engine.analyze_drift, findings_path, update_baseline=True
+            )
+            self.assertIn(
+                "Initial software & persistence baseline recorded",
+                baseline_output,
+            )
+            baseline_path = (
+                self.tmp / "snapshots" / "software_baseline.json"
+            )
+            self.assertTrue(baseline_path.is_file())
+
+            changed_output, _stdout, _stderr = capture(
+                drift_engine.analyze_drift, findings_path, update_baseline=True
+            )
+            self.assertIn("[DEB Updated] pkg-a: 1.0 -> 1.1", changed_output)
+            self.assertIn("[DEB Added] pkg-c (3.0)", changed_output)
+            self.assertIn("[DEB Removed] pkg-b (2.0)", changed_output)
+            self.assertIn(
+                "[Snap Updated] firefox: 1 (rev 1) -> 2 (rev 2)",
+                changed_output,
+            )
+            self.assertIn("[Snap Added] code (3 (rev 3))", changed_output)
+            self.assertIn("[Snap Removed] old (1 (rev 1))", changed_output)
+            self.assertIn(
+                "[Enabled Units Added] user:knownstate-report-health.timer",
+                changed_output,
+            )
+            self.assertIn("[Cron] Scheduled cron configuration changed", changed_output)
+            self.assertEqual(
+                json.loads(baseline_path.read_text(encoding="utf-8"))[
+                    "timestamp"
+                ],
+                "2026-01-02 00:00:00",
+            )
+
+            stable_output, _stdout, _stderr = capture(
+                drift_engine.analyze_drift, findings_path, update_baseline=True
+            )
+            self.assertIn(
+                "No package, service, or cron changes detected", stable_output
+            )
+
+        rows = self.read_findings(findings_path)
+        finding_ids = [row[3] for row in rows]
+        self.assertEqual(rows[0][3], "KNOWNSTATE_DRIFT_NONE")
+        self.assertIn("KNOWNSTATE_DRIFT_DETECTED", finding_ids)
+        detected = next(
+            row for row in rows if row[3] == "KNOWNSTATE_DRIFT_DETECTED"
+        )
+        self.assertEqual(detected[2], "NOTICE")
+        self.assertEqual(finding_ids[-1], "KNOWNSTATE_DRIFT_NONE")
+
+    def test_security_group_and_config_drift(self):
+        base = {
+            "timestamp": "2026-01-01 00:00:00",
+            "groups": {"sudo": ["alice"]},
+            "configs": {"/etc/fstab": "hash-one"},
+        }
+        changed = {
+            "timestamp": "2026-01-02 00:00:00",
+            "groups": {"sudo": ["alice", "bob"]},
+            "configs": {"/etc/fstab": "hash-two"},
+        }
+
+        with mock.patch.object(
+            drift_engine,
+            "collect_security_state",
+            side_effect=[base, changed, base],
+        ):
+            output = drift_engine.analyze_security_state()
+            self.assertIn("KNOWNSTATE_SECURITY_GROUPS_BASELINE", output)
+            self.assertIn("KNOWNSTATE_SECURITY_CONFIG_BASELINE", output)
+            baseline_path = (
+                self.tmp / "snapshots" / "security_baseline.json"
+            )
+            self.assertTrue(baseline_path.is_file())
+
+            drift_output = drift_engine.analyze_security_state()
+            self.assertIn(
+                "WARN\tKNOWNSTATE_SECURITY_GROUP_DRIFT\t"
+                "Privileged group membership changed since baseline\t"
+                "sudo added: bob",
+                drift_output,
+            )
+            self.assertIn(
+                "WARN\tKNOWNSTATE_SECURITY_CONFIG_DRIFT\t"
+                "Critical configuration checksums changed since baseline\t"
+                "changed or unreadable: /etc/fstab",
+                drift_output,
+            )
+
+            restored_output = drift_engine.analyze_security_state()
+            self.assertIn(
+                "PASS\tKNOWNSTATE_SECURITY_GROUPS_OK", restored_output
+            )
+            self.assertIn(
+                "PASS\tKNOWNSTATE_SECURITY_CONFIG_OK", restored_output
+            )
+
+    def test_atomic_writes_under_snapshot_dir(self):
+        snapshot_dir = self.tmp / "snapshots"
+        self.assertEqual(
+            baseline_engine.snapshot_file(),
+            snapshot_dir / "baseline_history.json",
+        )
+        self.assertEqual(
+            drift_engine.baseline_file(),
+            snapshot_dir / "software_baseline.json",
+        )
+        self.assertEqual(
+            drift_engine.security_baseline_file(),
+            snapshot_dir / "security_baseline.json",
+        )
+
+        baseline_path = baseline_engine.snapshot_file()
+        baseline_path.parent.mkdir(parents=True, exist_ok=True)
+        baseline_path.write_text('[{"sentinel": true}]', encoding="utf-8")
+
+        with mock.patch.object(
+            baseline_engine.os, "replace", side_effect=OSError("simulated")
+        ):
+            with self.assertRaises(OSError):
+                baseline_engine.save_snapshot({"timestamp": "now"})
+        self.assertEqual(
+            json.loads(baseline_path.read_text(encoding="utf-8")),
+            [{"sentinel": True}],
+        )
+        self.assertEqual(
+            [path.name for path in baseline_path.parent.iterdir()],
+            ["baseline_history.json"],
+        )
+
+        drift_path = drift_engine.baseline_file()
+        drift_path.write_text('{"sentinel": true}', encoding="utf-8")
+        with mock.patch.object(
+            drift_engine.os, "replace", side_effect=OSError("simulated")
+        ):
+            with self.assertRaises(OSError):
+                drift_engine.write_json_atomic(drift_path, {"timestamp": "now"})
+        self.assertEqual(
+            json.loads(drift_path.read_text(encoding="utf-8")),
+            {"sentinel": True},
+        )
+        self.assertEqual(
+            sorted(path.name for path in drift_path.parent.iterdir()),
+            ["baseline_history.json", "software_baseline.json"],
+        )
+
+        drift_engine.write_json_atomic(drift_path, {"timestamp": "updated"})
+        self.assertEqual(
+            json.loads(drift_path.read_text(encoding="utf-8")),
+            {"timestamp": "updated"},
+        )
+        self.assertEqual(
+            sorted(path.name for path in drift_path.parent.iterdir()),
+            ["baseline_history.json", "software_baseline.json"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

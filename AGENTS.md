@@ -99,6 +99,7 @@ Knownstate/
 ├── docs/
 │   └── Knownstate_Tree.txt           # Tracked repository directory tree
 ├── tests/
+│   ├── test_engines.py               # Fast stdlib unittest coverage for lib/ engines
 │   └── test_structure.sh             # Structural, syntax, CLI registration, contract & guard test suite
 ├── snapshots/                        # Runtime JSON baselines (gitignored)
 ├── reports/                          # Runtime timestamped TXT/CSV audit outputs (gitignored)
@@ -162,7 +163,7 @@ The v0.8.1 milestone is a patch and onboarding release that adds the `0.8.1` ver
 4. **GitHub Release Readiness:**
    - Eliminate host-specific hardcoded paths or usernames in tracked defaults (derive paths from `$KNOWNSTATE_ROOT` / `$HOME`), maintain a clear `README.md` with installation, quickstart, configuration, and safety-model documentation, and keep terminal formatting crisp and consistent across all commands.
    - Public release assets are `README.md`, the MIT `LICENSE`, `scripts/install.sh`, and `scripts/knownstate-completion.bash`; host-specific values belong only in the gitignored `config/local.conf`, which is loaded immediately after `config/settings.conf`. The installer is unprivileged, refuses unrelated symlink/file collisions, never edits shell profiles or `/usr/local/bin`, and can be exercised safely under a temporary `HOME`. Timer commands reject root and preflight the unprivileged systemd user manager before writing units.
-   - `knownstate doctor` is the first-run readiness check. It reports the Bash/Python runtime, the resolved checkout and runtime-directory write access, `PATH` and Bash completion, `config/settings.conf` plus the optional `config/local.conf`, catalog validation, the `systemd` user manager and notifications, and the core/optional utilities (naming the audit module that uses each optional tool). It is read-only, saves no report, exits `0`/`1`/`2`, and never prompts for `sudo`.
+   - `knownstate doctor` is the first-run readiness check. It reports the Bash/Python runtime, the resolved checkout and runtime-directory write access, `PATH` and Bash completion, `config/settings.conf` plus the optional `config/local.conf`, catalog validation, the `systemd` user manager and notifications, and the core/optional utilities (naming the audit module that uses each optional tool). It also validates the active threshold, retention, and timer values read from both configuration files — integer and `0-100` percentage checks, non-negative retention counts, `warn < crit` ordering for disk/inode/memory/temperature pairs, and `lib/timer_engine.py` interval validation for every `TIMER_INTERVAL_*` key — printing `[WARN]` diagnostics with the offending key name and never rewriting either file. It is read-only, saves no report, exits `0`/`1`/`2`, and never prompts for `sudo`.
 
 ---
 
@@ -176,6 +177,7 @@ Before considering any task complete, agents **must** run and pass all five rele
 5. **Relocated non-Git smoke check and diff hygiene:** export the committed tree with `git archive HEAD | tar -x -C "$(mktemp -d)"` into a temporary directory **outside** the repository, confirm the extract has no `.git`, then run `./knownstate selftest` and `bash tests/test_structure.sh` inside it (both must pass and print their non-Git skip note). `git diff --check` must also be clean, with no whitespace errors or conflict markers.
 
 Supporting rules:
+- The fast Python engine suite (`python3 tests/test_engines.py`, stdlib `unittest`, under 2 seconds) must stay green and runs from `tests/test_structure.sh` and CI, including inside the relocated non-Git archive export.
 - Whenever new files, commands, settings, or maintenance actions are added, update `tests/test_structure.sh` and `modules/selftest/selftest.sh` to cover them, including dual retention (selftest section 20), notifications (section 21), and public-release portability/ergonomics (section 22).
 - Update `PROGRESS.md` at every checkpoint (Workflow Rule 5) so the next session knows what changed, what is blocked, and the exact next step.
 - CI (`.github/workflows/ci.yml`) mirrors these gates on every push and pull request, including both suites inside a relocated non-Git `git archive` export. CI is a backstop for the branches that reach GitHub, never a substitute for running the gates locally before the pull request.

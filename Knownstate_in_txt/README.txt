@@ -191,9 +191,12 @@ It checks the Bash and Python versions, the resolved checkout and
 runtime-directory write access (`reports/`, `snapshots/`, `logs/`, `backups/`),
 `knownstate` on `PATH` and Bash completion, `config/settings.conf` plus an
 optional `config/local.conf`, catalog validation, the `systemd` user manager and
-desktop notifications, and the core and optional system tools. A missing
-optional tool names the audit module that skips it (for example `sensors` for
-`hardware` thermal readings).
+desktop notifications, and the core and optional system tools. It also validates
+the active threshold, retention, and timer values from both configuration files
+(integer and `0-100` percentage checks, `warn < crit` ordering, non-negative
+retention counts, and timer intervals), warning with the offending key name
+without rewriting either file. A missing optional tool names the audit module
+that skips it (for example `sensors` for `hardware` thermal readings).
 
 The last block prints `Ready`, `Optional missing`, and `Action needed` counts. It
 exits `0` when the core runtime is usable, `1` when Python 3, catalog validation,
