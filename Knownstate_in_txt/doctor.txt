@@ -193,6 +193,112 @@ check_integration() {
 # 3. Configuration layer
 # ------------------------------------------------------------
 
+# Print an integer string as a base-10 number without octal surprises.
+doctor_integer_number() {
+    local raw="$1" sign=""
+
+    if [[ "$raw" == -* ]]; then
+        sign="-"
+        raw="${raw#-}"
+    fi
+    printf '%s%d' "$sign" "$(( 10#$raw ))"
+}
+
+# Validate the active threshold, retention, and timer values loaded from
+# settings.conf plus the optional local.conf override. Read-only: it never
+# rewrites either file and names every offending key.
+check_configuration_values() {
+    local -a percent_keys=(
+        DISK_WARN_PERCENT DISK_CRIT_PERCENT
+        INODE_WARN_PERCENT INODE_CRIT_PERCENT
+        MEM_WARN_PERCENT MEM_CRIT_PERCENT
+        SWAP_WARN_PERCENT
+    )
+    local -a max_report_keys=(
+        MAX_REPORTS_OVERVIEW MAX_REPORTS_HEALTH MAX_REPORTS_BOOT
+        MAX_REPORTS_NETWORK MAX_REPORTS_STORAGE MAX_REPORTS_HARDWARE
+        MAX_REPORTS_SECURITY MAX_REPORTS_PACKAGES MAX_REPORTS_DIAGNOSTICS
+        MAX_REPORTS_MAINTENANCE MAX_REPORTS_DUPLICATES
+    )
+    local -a non_negative_keys=(
+        BOOT_WARN_SECONDS REPORT_RETENTION_DAYS "${max_report_keys[@]}"
+    )
+    local -a integer_keys=(
+        "${percent_keys[@]}" TEMP_WARN_C TEMP_CRIT_C
+        "${non_negative_keys[@]}"
+    )
+    local -a timer_keys=(
+        TIMER_INTERVAL_OVERVIEW TIMER_INTERVAL_HEALTH TIMER_INTERVAL_BOOT
+        TIMER_INTERVAL_NETWORK TIMER_INTERVAL_STORAGE TIMER_INTERVAL_SECURITY
+        TIMER_INTERVAL_PACKAGES TIMER_INTERVAL_MAINTENANCE
+        TIMER_INTERVAL_HARDWARE TIMER_INTERVAL_DUPLICATES
+    )
+    local -a pair_warn=(DISK_WARN_PERCENT INODE_WARN_PERCENT MEM_WARN_PERCENT TEMP_WARN_C)
+    local -a pair_crit=(DISK_CRIT_PERCENT INODE_CRIT_PERCENT MEM_CRIT_PERCENT TEMP_CRIT_C)
+    local issues=0 key value number output detail status index
+    local warn_key crit_key warn_value crit_value
+
+    for key in "${integer_keys[@]}"; do
+        value="${!key-}"
+        [[ -n "$value" ]] || continue
+        if [[ ! "$value" =~ ^-?[0-9]+$ ]]; then
+            doctor_action "Invalid setting ${key}=${value} (expected an integer)"
+            issues=$((issues + 1))
+        fi
+    done
+
+    for key in "${percent_keys[@]}"; do
+        value="${!key-}"
+        [[ "$value" =~ ^-?[0-9]+$ ]] || continue
+        number="$(doctor_integer_number "$value")"
+        if (( number < 0 || number > 100 )); then
+            doctor_action "Invalid setting ${key}=${value} (expected 0-100)"
+            issues=$((issues + 1))
+        fi
+    done
+
+    for key in "${non_negative_keys[@]}"; do
+        value="${!key-}"
+        [[ "$value" =~ ^-?[0-9]+$ ]] || continue
+        number="$(doctor_integer_number "$value")"
+        if (( number < 0 )); then
+            doctor_action "Invalid setting ${key}=${value} (expected zero or a positive integer)"
+            issues=$((issues + 1))
+        fi
+    done
+
+    for index in "${!pair_warn[@]}"; do
+        warn_key="${pair_warn[$index]}"
+        crit_key="${pair_crit[$index]}"
+        warn_value="${!warn_key-}"
+        crit_value="${!crit_key-}"
+        [[ "$warn_value" =~ ^-?[0-9]+$ && "$crit_value" =~ ^-?[0-9]+$ ]] || continue
+        if (( $(doctor_integer_number "$warn_value") >= $(doctor_integer_number "$crit_value") )); then
+            doctor_action "Invalid setting ordering: ${warn_key}=${warn_value} must be less than ${crit_key}=${crit_value}"
+            issues=$((issues + 1))
+        fi
+    done
+
+    if command_exists python3; then
+        for key in "${timer_keys[@]}"; do
+            value="${!key-}"
+            [[ -n "$value" ]] || continue
+            status=0
+            output=$(python3 "$KNOWNSTATE_ROOT/lib/timer_engine.py" \
+                to-oncalendar "$value" 2>&1) || status=$?
+            if (( status != 0 )); then
+                detail="${output#ERROR: }"
+                doctor_action "Invalid setting ${key}=${value}: ${detail:-unsupported timer interval}"
+                issues=$((issues + 1))
+            fi
+        done
+    fi
+
+    if (( issues == 0 )); then
+        doctor_ready "Configuration values valid (thresholds, retention, timer intervals)"
+    fi
+}
+
 check_configuration() {
     local local_config="" catalog_output="" catalog_status=0 line
 
@@ -210,6 +316,8 @@ check_configuration() {
     else
         info "Host overrides : none (tracked defaults only; config/local.conf is optional)"
     fi
+
+    check_configuration_values
 
     if [[ ! -f "$DOCTOR_CATALOG" ]]; then
         doctor_core_action "Diagnostic catalog not found: $DOCTOR_CATALOG"

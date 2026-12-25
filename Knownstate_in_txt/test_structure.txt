@@ -128,10 +128,12 @@ check_file "$ROOT/modules/investigate/investigate.sh"
 check_file "$ROOT/modules/overview/overview.sh"
 check_file "$ROOT/modules/selftest/selftest.sh"
 check_file "$ROOT/tests/test_structure.sh"
+check_file "$ROOT/tests/test_engines.py"
 
 # Executable permissions.
 check_executable "$ROOT/knownstate"
 check_executable "$ROOT/tests/test_structure.sh"
+check_executable "$ROOT/tests/test_engines.py"
 
 # Bash syntax across all scripts.
 while IFS= read -r sh_file; do
@@ -142,6 +144,14 @@ done < <(find "$ROOT" -maxdepth 3 \( -name '*.sh' -o -name 'knownstate' \) -type
 while IFS= read -r py_file; do
     check_py_syntax "$py_file"
 done < <(find "$ROOT" -maxdepth 3 -name '*.py' -type f | sort)
+
+# Fast Python engine unit tests (stdlib unittest; finishes in under 2s).
+if engine_test_output=$(python3 "$ROOT/tests/test_engines.py" 2>&1); then
+    pass "Fast Python engine unit tests pass (tests/test_engines.py)"
+else
+    fail "Fast Python engine unit tests failed (tests/test_engines.py)"
+    printf '%s\n' "$engine_test_output" | tail -n 20
+fi
 
 # Main command registration.
 for command in test selftest health boot network storage hardware duplicates backup security packages diagnostics maintenance overview trends investigate changes log; do
@@ -692,9 +702,13 @@ if [[ -f "$ROOT/.github/workflows/ci.yml" ]] \
         "$ROOT/.github/workflows/ci.yml" \
     && grep -qF 'bash "$EXPORT_DIR/knownstate" selftest' \
         "$ROOT/.github/workflows/ci.yml" \
+    && grep -qF 'python3 tests/test_engines.py' \
+        "$ROOT/.github/workflows/ci.yml" \
     && grep -qF 'bash "$EXPORT_DIR/tests/test_structure.sh"' \
+        "$ROOT/.github/workflows/ci.yml" \
+    && grep -qF 'python3 "$EXPORT_DIR/tests/test_engines.py"' \
         "$ROOT/.github/workflows/ci.yml"; then
-    pass "CI workflow runs the catalog, mirror, suite, and non-Git archive gates"
+    pass "CI workflow runs the catalog, mirror, engine, suite, and non-Git archive gates"
 else
     fail "CI workflow is missing a core release gate or the non-Git archive run"
 fi
@@ -961,6 +975,17 @@ else
     fail "Doctor routing, completion, documentation, or exit codes are missing"
 fi
 
+if grep -q 'check_configuration_values' "$ROOT/modules/doctor/doctor.sh" \
+    && grep -q 'DISK_WARN_PERCENT' "$ROOT/modules/doctor/doctor.sh" \
+    && grep -q 'MAX_REPORTS_' "$ROOT/modules/doctor/doctor.sh" \
+    && grep -q 'TIMER_INTERVAL_' "$ROOT/modules/doctor/doctor.sh" \
+    && grep -q 'to-oncalendar' "$ROOT/modules/doctor/doctor.sh" \
+    && grep -q 'must be less than' "$ROOT/modules/doctor/doctor.sh"; then
+    pass "doctor validates active threshold, retention, and timer settings read-only"
+else
+    fail "doctor configuration value validation is incomplete"
+fi
+
 tour_help_status=0
 bash "$ROOT/knownstate" tour --help >/dev/null 2>&1 || tour_help_status=$?
 tour_bad_status=0
@@ -1192,6 +1217,60 @@ if (( json_quiet_status == 2 )) && (( json_full_status == 2 )) \
     pass "--json emits parseable JSON and rejects --quiet/--full with exit 2"
 else
     fail "--json output or conflicting-flag exit codes are broken"
+fi
+
+# Real --json integration across the remaining report writers. A temporary
+# HOME and runtime directories keep live reports untouched.
+json_sandbox=$(mktemp -d "/tmp/knownstate_json_modules.XXXXXX")
+mkdir -p "$json_sandbox/home"
+json_module_failures=""
+for report in boot network storage hardware packages; do
+    json_status=0
+    json_output=$(HOME="$json_sandbox/home" \
+        KNOWNSTATE_REPORTS_DIR="$json_sandbox/reports" \
+        KNOWNSTATE_NOTIFY_STATE_DIR="$json_sandbox/notify" \
+        KNOWNSTATE_SNAPSHOT_DIR="$json_sandbox/snapshots" \
+        KNOWNSTATE_LOG_DIR="$json_sandbox/logs" \
+        KNOWNSTATE_LOG_FILE="$json_sandbox/logs/knownstate.log" \
+        KNOWNSTATE_LAST_SEEN_FILE="$json_sandbox/last_seen" \
+        bash "$ROOT/knownstate" "$report" --json 2>/dev/null) || json_status=$?
+    if (( json_status != 0 )); then
+        json_module_failures+="$report(exit:$json_status) "
+        continue
+    fi
+    printf '%s' "$json_output" > "$json_sandbox/$report.json"
+    if ! python3 - "$json_sandbox/$report.json" "knownstate $report" \
+        "$json_sandbox/reports" <<'PY'
+import json, sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+expected_counts = {"passed", "info", "notice", "warn", "critical", "actionable"}
+counts = data.get("counts")
+report = Path(data.get("report_path", "")).resolve()
+reports_dir = Path(sys.argv[3]).resolve()
+valid = (
+    data.get("schema_version") == "1.0"
+    and data.get("tool") == "knownstate"
+    and data.get("command") == sys.argv[2]
+    and isinstance(counts, dict)
+    and set(counts) == expected_counts
+    and all(isinstance(value, int) for value in counts.values())
+    and isinstance(data.get("findings"), list)
+    and report.is_file()
+    and reports_dir in report.parents
+)
+raise SystemExit(0 if valid else 1)
+PY
+    then
+        json_module_failures+="$report(schema) "
+    fi
+done
+rm -rf -- "$json_sandbox"
+if [[ -z "$json_module_failures" ]]; then
+    pass "boot, network, storage, hardware, and packages --json emit schema 1.0 JSON in isolated dirs"
+else
+    fail "Real --json coverage failed for: $json_module_failures"
 fi
 
 if grep -q '^knownstate_parse_report_args()' "$ROOT/lib/common.sh" \

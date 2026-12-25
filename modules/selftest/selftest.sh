@@ -3533,6 +3533,95 @@ PY
 }
 
 # ------------------------------------------------------------
+# 29. v0.9.0 Milestone 2 — Doctor Configuration Validation
+# ------------------------------------------------------------
+
+test_v090_configuration_validation() {
+    section "29. v0.9.0 Doctor Configuration Validation"
+
+    local script="$KNOWNSTATE_ROOT/modules/doctor/doctor.sh"
+    local sandbox config_dir settings local_conf
+    local valid_status valid_output hash_before hash_after
+    local invalid_status invalid_output invalid_hash_before invalid_hash_after
+    local missing_keys="" key
+
+    sandbox=$(mktemp -d "/tmp/knownstate_config_values.XXXXXX")
+    config_dir="$sandbox/config"
+    mkdir -p "$config_dir"
+    cp "$KNOWNSTATE_ROOT/config/settings.conf" "$config_dir/settings.conf"
+    settings="$config_dir/settings.conf"
+    local_conf="$config_dir/local.conf"
+
+    # Valid local.conf overrides must pass without touching either file.
+    cat > "$local_conf" <<'EOF'
+DISK_WARN_PERCENT=70
+DISK_CRIT_PERCENT=85
+INODE_WARN_PERCENT=70
+INODE_CRIT_PERCENT=85
+MEM_WARN_PERCENT=75
+MEM_CRIT_PERCENT=90
+SWAP_WARN_PERCENT=40
+TEMP_WARN_C=70
+TEMP_CRIT_C=85
+BOOT_WARN_SECONDS=90
+REPORT_RETENTION_DAYS=14
+MAX_REPORTS_HEALTH=10
+TIMER_INTERVAL_HEALTH="hourly"
+EOF
+    hash_before=$(sha256sum "$settings" "$local_conf")
+    valid_status=0
+    valid_output=$(KNOWNSTATE_SETTINGS_FILE="$settings" \
+        bash "$script" 2>&1) || valid_status=$?
+    hash_after=$(sha256sum "$settings" "$local_conf")
+    if (( valid_status == 0 )) \
+        && [[ "$valid_output" == *"Configuration values valid"* ]] \
+        && [[ "$valid_output" != *"Invalid setting"* ]] \
+        && [[ "$hash_before" == "$hash_after" ]]; then
+        record_pass "doctor accepts valid settings/local.conf overrides without rewriting files"
+    else
+        record_fail "doctor rejected valid settings or modified config files (exit $valid_status)"
+    fi
+
+    # Every invalid value must warn with its key name.
+    cat > "$local_conf" <<'EOF'
+DISK_WARN_PERCENT=90
+DISK_CRIT_PERCENT=80
+INODE_WARN_PERCENT=120
+INODE_CRIT_PERCENT=130
+MEM_WARN_PERCENT=abc
+SWAP_WARN_PERCENT=101
+TEMP_WARN_C=90
+TEMP_CRIT_C=80
+BOOT_WARN_SECONDS=fast
+REPORT_RETENTION_DAYS=-5
+MAX_REPORTS_HEALTH=-1
+TIMER_INTERVAL_HEALTH="every-blue-moon"
+EOF
+    invalid_hash_before=$(sha256sum "$settings" "$local_conf")
+    invalid_status=0
+    invalid_output=$(KNOWNSTATE_SETTINGS_FILE="$settings" \
+        bash "$script" 2>&1) || invalid_status=$?
+    invalid_hash_after=$(sha256sum "$settings" "$local_conf")
+
+    for key in DISK_WARN_PERCENT INODE_WARN_PERCENT MEM_WARN_PERCENT \
+        SWAP_WARN_PERCENT TEMP_WARN_C BOOT_WARN_SECONDS \
+        REPORT_RETENTION_DAYS MAX_REPORTS_HEALTH TIMER_INTERVAL_HEALTH; do
+        grep -q "\[WARN\] Invalid setting.*${key}" <<< "$invalid_output" \
+            || missing_keys+="$key "
+    done
+
+    if (( invalid_status == 0 )) && [[ -z "$missing_keys" ]] \
+        && [[ "$invalid_output" == *"Action needed"* ]] \
+        && [[ "$invalid_hash_before" == "$invalid_hash_after" ]]; then
+        record_pass "doctor warns with the offending key for invalid local.conf values read-only"
+    else
+        record_fail "doctor missed invalid setting diagnostics: ${missing_keys:-none} (exit $invalid_status)"
+    fi
+
+    rm -rf -- "$sandbox"
+}
+
+# ------------------------------------------------------------
 # Main execution
 # ------------------------------------------------------------
 
@@ -3565,6 +3654,7 @@ test_tour_command
 test_whats_new_and_upgrade_notice
 test_user_unit_diagnostics
 test_v090_core_hygiene
+test_v090_configuration_validation
 
 section "Self-Test Summary"
 info "Checks Passed : $PASS_COUNT"

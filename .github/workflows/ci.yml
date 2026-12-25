@@ -22,6 +22,9 @@ jobs:
       - name: Verify plain-text mirror and repository tree
         run: bash scripts/sync_txt_mirror.sh --check
 
+      - name: Run fast Python engine unit tests
+        run: python3 tests/test_engines.py
+
       - name: Run toolkit self-test
         run: ./knownstate selftest
 
@@ -36,5 +39,6 @@ jobs:
           mkdir -p "$EXPORT_DIR"
           git archive HEAD | tar -x -C "$EXPORT_DIR"
           test ! -d "$EXPORT_DIR/.git"
+          python3 "$EXPORT_DIR/tests/test_engines.py"
           bash "$EXPORT_DIR/knownstate" selftest
           bash "$EXPORT_DIR/tests/test_structure.sh"
