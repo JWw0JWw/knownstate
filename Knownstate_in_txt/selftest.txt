@@ -1296,13 +1296,14 @@ test_phase9_hardware_thermal() {
     fi
 
     if grep -q '^init_findings "hardware"$' "$hardware_script" \
-        && grep -qE '^[[:space:]]*finalize_findings$' "$hardware_script"; then
+        && grep -q 'knownstate_finish_report_module "hardware"' "$hardware_script" \
+        && grep -qE '^[[:space:]]*finalize_findings$' "$KNOWNSTATE_ROOT/lib/common.sh"; then
         record_pass "Hardware audit uses the unified findings lifecycle"
     else
         record_fail "Hardware audit lacks the findings lifecycle"
     fi
 
-    if grep -q 'modules/hardware/hardware_audit.sh' "$overview_script"; then
+    if grep -q 'hardware/hardware_audit.sh' "$overview_script"; then
         record_pass "Overview runs the hardware audit automatically"
     else
         record_fail "Overview does not run the hardware audit"
@@ -3220,6 +3221,318 @@ EOF
 }
 
 # ------------------------------------------------------------
+# 28. v0.9.0 Core Hygiene Regressions
+# ------------------------------------------------------------
+
+test_v090_core_hygiene() {
+    section "28. v0.9.0 Core Hygiene Regressions"
+
+    local sandbox status output
+    sandbox=$(mktemp -d "/tmp/knownstate_hygiene.XXXXXX")
+
+    # Snapshot engines honor KNOWNSTATE_SNAPSHOT_DIR and write atomically.
+    local snapshot_dir="$sandbox/snapshots"
+    status=0
+    KNOWNSTATE_SNAPSHOT_DIR="$snapshot_dir" \
+        python3 "$KNOWNSTATE_ROOT/lib/baseline_engine.py" record \
+        "$sandbox/baseline_findings.tsv" >/dev/null 2>&1 || status=$?
+    local history_file="$snapshot_dir/baseline_history.json"
+    local history_ok=0
+    if (( status == 0 )) && [[ -s "$history_file" ]]; then
+        history_ok=$(python3 - "$history_file" "$snapshot_dir" <<'PY'
+import json, sys
+from pathlib import Path
+
+history = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+snapshot_dir = Path(sys.argv[2])
+leftovers = [p.name for p in snapshot_dir.iterdir() if p.name != "baseline_history.json"]
+print("ok" if isinstance(history, list) and len(history) == 1 and not leftovers else "bad")
+PY
+)
+    fi
+    if [[ "$history_ok" == "ok" ]]; then
+        record_pass "baseline engine honors KNOWNSTATE_SNAPSHOT_DIR and leaves no temp files"
+    else
+        record_fail "baseline engine ignored KNOWNSTATE_SNAPSHOT_DIR or leaked a temp file"
+    fi
+
+    status=0
+    : > "$sandbox/drift_findings.tsv"
+    KNOWNSTATE_SNAPSHOT_DIR="$snapshot_dir" \
+        python3 "$KNOWNSTATE_ROOT/lib/drift_engine.py" record \
+        "$sandbox/drift_findings.tsv" >/dev/null 2>&1 || status=$?
+    local drift_ok=0
+    if (( status == 0 )) && [[ -s "$snapshot_dir/software_baseline.json" ]]; then
+        drift_ok=$(python3 - "$snapshot_dir" <<'PY'
+import json, sys
+from pathlib import Path
+
+base = Path(sys.argv[1])
+software = json.loads((base / "software_baseline.json").read_text(encoding="utf-8"))
+leftovers = [
+    p.name for p in base.iterdir()
+    if p.name not in {"baseline_history.json", "software_baseline.json", "security_baseline.json"}
+]
+print("ok" if isinstance(software, dict) and not leftovers else "bad")
+PY
+)
+    fi
+    if [[ "$drift_ok" == "ok" ]]; then
+        record_pass "drift engine honors KNOWNSTATE_SNAPSHOT_DIR without temp leftovers"
+    else
+        record_fail "drift engine ignored KNOWNSTATE_SNAPSHOT_DIR or leaked a temp file"
+    fi
+
+    status=0
+    KNOWNSTATE_SNAPSHOT_DIR="$snapshot_dir" \
+        python3 "$KNOWNSTATE_ROOT/lib/drift_engine.py" security-drift \
+        >/dev/null 2>&1 || status=$?
+    local security_baseline_ok=0
+    if (( status == 0 )) && [[ -s "$snapshot_dir/security_baseline.json" ]]; then
+        security_baseline_ok=$(python3 - "$snapshot_dir/security_baseline.json" <<'PY'
+import json, sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+print("ok" if isinstance(data, dict) else "bad")
+PY
+)
+    fi
+    if [[ "$security_baseline_ok" == "ok" ]]; then
+        record_pass "security baseline honors KNOWNSTATE_SNAPSHOT_DIR"
+    else
+        record_fail "security baseline ignored KNOWNSTATE_SNAPSHOT_DIR"
+    fi
+
+    local atomic_ok
+    atomic_ok=$(python3 - "$KNOWNSTATE_ROOT" "$sandbox/atomic" <<'PY'
+import json, os, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+target_dir = Path(sys.argv[2])
+os.environ["KNOWNSTATE_SNAPSHOT_DIR"] = str(target_dir)
+sys.path.insert(0, str(root / "lib"))
+import baseline_engine
+import drift_engine
+
+target_dir.mkdir(parents=True, exist_ok=True)
+snap = baseline_engine.snapshot_file()
+snap.write_text('[{"sentinel": true}]', encoding="utf-8")
+
+real_replace = os.replace
+
+
+def broken_replace(source, destination):
+    raise OSError("simulated replace failure")
+
+
+os.replace = broken_replace
+try:
+    baseline_engine.save_snapshot({"timestamp": "now"})
+except OSError:
+    pass
+finally:
+    os.replace = real_replace
+
+baseline_intact = json.loads(snap.read_text(encoding="utf-8")) == [{"sentinel": True}]
+leftovers = [p.name for p in target_dir.iterdir() if p.name != snap.name]
+
+drift_target = drift_engine.baseline_file()
+drift_target.write_text('{"sentinel": true}', encoding="utf-8")
+os.replace = broken_replace
+try:
+    drift_engine.write_json_atomic(drift_target, {"timestamp": "now"})
+except OSError:
+    pass
+finally:
+    os.replace = real_replace
+drift_intact = json.loads(drift_target.read_text(encoding="utf-8")) == {"sentinel": True}
+leftovers += [
+    p.name for p in target_dir.iterdir()
+    if p.name not in {snap.name, drift_target.name}
+]
+print("ok" if baseline_intact and drift_intact and not leftovers else "bad")
+PY
+)
+    if [[ "$atomic_ok" == "ok" ]]; then
+        record_pass "failed snapshot replace keeps the old file and removes the temp file"
+    else
+        record_fail "snapshot write is not atomic on failure"
+    fi
+
+    # fstab(5) octal escape decoding before findmnt --target.
+    local decoded
+    decoded=$(KNOWNSTATE_ROOT="$KNOWNSTATE_ROOT" \
+        KNOWNSTATE_STORAGE_AUDIT_NO_AUTORUN=1 \
+        bash -c 'source "$KNOWNSTATE_ROOT/lib/common.sh"; source "$KNOWNSTATE_ROOT/modules/storage/storage_audit.sh"; printf "%s|%s|%s" "$(decode_fstab_path "/mnt/My\040Drive")" "$(decode_fstab_path "/mnt/Tab\011Name")" "$(decode_fstab_path "/mnt/Back\134slash")"' \
+        2>/dev/null)
+    if [[ "$decoded" == $'/mnt/My Drive|/mnt/Tab\tName|/mnt/Back\\slash' ]]; then
+        record_pass "storage audit decodes octal fstab mount-target escapes"
+    else
+        record_fail "storage audit decoded fstab mount targets incorrectly: $decoded"
+    fi
+
+    # Inline # comments are stripped outside quotes; quoted # characters stay.
+    local retention_dir="$sandbox/retention_reports" retention_count comment_ok i
+    mkdir -p "$retention_dir"
+    for i in $(seq 1 12); do
+        : > "$retention_dir/health_202601$(printf '%02d' "$i")_000000.txt"
+    done
+    cat > "$sandbox/retention-settings.conf" <<'EOF'
+MAX_REPORTS_HEALTH=10 # keep ten health reports
+REPORT_RETENTION_DAYS=30 # keep a month
+EOF
+    retention_count=$(python3 "$KNOWNSTATE_ROOT/lib/report_retention.py" count \
+        --reports-dir "$retention_dir" --type health \
+        --settings "$sandbox/retention-settings.conf" \
+        2>"$sandbox/retention.err")
+    comment_ok=$(python3 - "$KNOWNSTATE_ROOT" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(sys.argv[1]) / "lib"))
+import report_retention
+
+cases = {
+    "10 # keep ten": "10",
+    '"10" # keep ten': '"10"',
+    "'10' # keep ten": "'10'",
+    "'10 # keep' # drop": "'10 # keep'",
+    '"10 # keep" # drop': '"10 # keep"',
+}
+result = all(
+    report_retention.strip_inline_comment(raw) == want
+    for raw, want in cases.items()
+)
+print("ok" if result else "bad")
+PY
+)
+    if [[ "$retention_count" == "2" ]] \
+        && [[ "$comment_ok" == "ok" ]] \
+        && ! grep -q 'ignoring non-numeric' "$sandbox/retention.err"; then
+        record_pass "retention load_settings strips inline # comments outside quotes"
+    else
+        record_fail "retention inline comment parsing returned: $retention_count/$comment_ok"
+    fi
+
+    # A failing overview sub-module emits a warning and a WARN finding.
+    local fake_modules="$sandbox/fake-modules" module
+    for module in health/health_check.sh network/network_audit.sh \
+        storage/storage_audit.sh security/security_audit.sh \
+        packages/package_audit.sh maintenance/maintenance_audit.sh \
+        hardware/hardware_audit.sh diagnostics/diagnostics.sh; do
+        mkdir -p "$fake_modules/$(dirname "$module")"
+        cat > "$fake_modules/$module" <<'SH'
+#!/usr/bin/env bash
+printf '[PASS] fake module ok\n'
+SH
+    done
+    mkdir -p "$fake_modules/boot"
+    cat > "$fake_modules/boot/boot_audit.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'simulated module crash\n'
+exit 3
+SH
+
+    local overview_dir="$sandbox/overview"
+    mkdir -p "$overview_dir/config"
+    cp "$KNOWNSTATE_ROOT/config/settings.conf" "$overview_dir/config/settings.conf"
+    status=0
+    KNOWNSTATE_SETTINGS_FILE="$overview_dir/config/settings.conf" \
+        KNOWNSTATE_OVERVIEW_MODULE_ROOT="$fake_modules" \
+        KNOWNSTATE_REPORTS_DIR="$overview_dir/reports" \
+        KNOWNSTATE_NOTIFY_STATE_DIR="$overview_dir/notify" \
+        KNOWNSTATE_SNAPSHOT_DIR="$overview_dir/snapshots" \
+        KNOWNSTATE_LOG_DIR="$overview_dir/logs" \
+        KNOWNSTATE_LOG_FILE="$overview_dir/logs/knownstate.log" \
+        bash "$KNOWNSTATE_ROOT/knownstate" overview --json \
+        > "$overview_dir/overview.json" 2>"$overview_dir/overview.err" || status=$?
+    local overview_ok=0
+    if (( status == 0 )); then
+        overview_ok=$(python3 - "$overview_dir/overview.json" "$overview_dir/reports" <<'PY'
+import json, sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+failed = [
+    f for f in data.get("findings", [])
+    if f.get("id") == "KNOWNSTATE_OVERVIEW_MODULE_FAILED"
+]
+reports = sorted(Path(sys.argv[2]).glob("overview_*.txt"))
+report_ok = bool(reports) and (
+    "Audit module exited with status 3: BOOT & KERNEL ANALYSIS"
+    in reports[-1].read_text(encoding="utf-8")
+)
+module_ok = any(
+    f.get("severity") == "WARN" and f.get("module") == "overview"
+    for f in failed
+)
+print("ok" if len(failed) == 1 and module_ok and report_ok else "bad")
+PY
+)
+    fi
+    if [[ "$overview_ok" == "ok" ]] \
+        && [[ -s "$overview_dir/snapshots/baseline_history.json" ]] \
+        && [[ -s "$overview_dir/snapshots/software_baseline.json" ]]; then
+        record_pass "overview reports a non-zero sub-module as a WARN finding and warning"
+    else
+        record_fail "overview did not surface the failing sub-module (exit $status)"
+    fi
+
+    # --version and --help must never create runtime directories.
+    local no_logs="$sandbox/version-logs"
+    status=0
+    output=$(KNOWNSTATE_REPORTS_DIR="$sandbox/version-reports" \
+        KNOWNSTATE_NOTIFY_STATE_DIR="$sandbox/version-notify" \
+        KNOWNSTATE_LOG_DIR="$no_logs" \
+        KNOWNSTATE_LOG_FILE="$no_logs/knownstate.log" \
+        KNOWNSTATE_SNAPSHOT_DIR="$sandbox/version-snapshots" \
+        KNOWNSTATE_LAST_SEEN_FILE="$sandbox/version-last-seen" \
+        bash "$KNOWNSTATE_ROOT/knownstate" --version 2>&1) || status=$?
+    if (( status == 0 )) && [[ "$output" == "Knownstate version 0.8.1" ]] \
+        && [[ ! -e "$no_logs" ]] \
+        && [[ ! -e "$sandbox/version-snapshots" ]] \
+        && [[ ! -e "$sandbox/version-last-seen" ]] \
+        && [[ ! -e "$sandbox/version-reports" ]]; then
+        record_pass "knownstate --version creates no logs, snapshots, or reports directories"
+    else
+        record_fail "knownstate --version created runtime directories or failed: $output"
+    fi
+
+    status=0
+    output=$(KNOWNSTATE_REPORTS_DIR="$sandbox/help-reports" \
+        KNOWNSTATE_NOTIFY_STATE_DIR="$sandbox/help-notify" \
+        KNOWNSTATE_LOG_DIR="$sandbox/help-logs" \
+        KNOWNSTATE_LOG_FILE="$sandbox/help-logs/knownstate.log" \
+        KNOWNSTATE_SNAPSHOT_DIR="$sandbox/help-snapshots" \
+        KNOWNSTATE_LAST_SEEN_FILE="$sandbox/help-last-seen" \
+        bash "$KNOWNSTATE_ROOT/knownstate" --help 2>&1) || status=$?
+    if (( status == 0 )) && [[ -n "$output" ]] \
+        && [[ ! -e "$sandbox/help-logs" ]] \
+        && [[ ! -e "$sandbox/help-snapshots" ]] \
+        && [[ ! -e "$sandbox/help-reports" ]]; then
+        record_pass "knownstate --help creates no runtime directories"
+    else
+        record_fail "knownstate --help created runtime directories or failed"
+    fi
+
+    status=0
+    KNOWNSTATE_ROOT="$KNOWNSTATE_ROOT" \
+        KNOWNSTATE_LOG_FILE="$sandbox/lazy-log/knownstate.log" \
+        bash -c 'source "$KNOWNSTATE_ROOT/lib/common.sh"; info "lazy log check"' \
+        >/dev/null 2>&1 || status=$?
+    if (( status == 0 )) \
+        && grep -q 'lazy log check' "$sandbox/lazy-log/knownstate.log" 2>/dev/null; then
+        record_pass "log_write creates the log directory on demand"
+    else
+        record_fail "log_write did not create its log directory on demand"
+    fi
+
+    rm -rf -- "$sandbox"
+}
+
+# ------------------------------------------------------------
 # Main execution
 # ------------------------------------------------------------
 
@@ -3251,6 +3564,7 @@ test_json_output
 test_tour_command
 test_whats_new_and_upgrade_notice
 test_user_unit_diagnostics
+test_v090_core_hygiene
 
 section "Self-Test Summary"
 info "Checks Passed : $PASS_COUNT"

@@ -18,6 +18,9 @@ source "$KNOWNSTATE_ROOT/lib/common.sh"
 KNOWNSTATE_CONFIG="$KNOWNSTATE_ROOT/config/settings.conf"
 knownstate_source_settings "$KNOWNSTATE_CONFIG"
 
+# Sandbox/relocation hook for tests; defaults to the tracked modules tree.
+KNOWNSTATE_OVERVIEW_MODULE_ROOT="${KNOWNSTATE_OVERVIEW_MODULE_ROOT:-$KNOWNSTATE_ROOT/modules}"
+
 REPORT_DIR="$KNOWNSTATE_REPORTS_DIR"
 mkdir -p "$REPORT_DIR"
 
@@ -55,6 +58,7 @@ compare_reports() {
 run_module_section() {
     local title="$1"
     local script_path="$2"
+    local status=0
 
     printf '\n============================================================\n'
     printf '  MODULE: %s\n' "$title"
@@ -62,8 +66,18 @@ run_module_section() {
 
     if [[ -f "$script_path" ]]; then
         bash "$script_path" | sed '/^============================================================$/,/^============================================================$/d'
+        status=${PIPESTATUS[0]}
+        if (( status != 0 )); then
+            warning "Audit module exited with status ${status}: ${title}"
+            record_finding "WARN" "KNOWNSTATE_OVERVIEW_MODULE_FAILED" \
+                "Overview audit module '${title}' exited with status ${status}" \
+                "Module: ${script_path} (exit ${status})" ""
+        fi
     else
         warning "Module not found: $script_path"
+        record_finding "WARN" "KNOWNSTATE_OVERVIEW_MODULE_FAILED" \
+            "Overview audit module '${title}' was not found" \
+            "Missing module script: ${script_path}" ""
     fi
 }
 
@@ -113,18 +127,21 @@ generate_overview() {
     # are executed as part of the master overview report.
     export KNOWNSTATE_OVERVIEW_MODE=1
 
+    # Record overview-level failures into the same shared findings file.
+    init_findings "overview"
+
     local body_file
     body_file=$(mktemp "/tmp/knownstate_overview_body.XXXXXX")
 
     {
-        run_module_section "SYSTEM HEALTH" "$KNOWNSTATE_ROOT/modules/health/health_check.sh"
-        run_module_section "BOOT & KERNEL ANALYSIS" "$KNOWNSTATE_ROOT/modules/boot/boot_audit.sh"
-        run_module_section "NETWORK HEALTH" "$KNOWNSTATE_ROOT/modules/network/network_audit.sh"
-        run_module_section "STORAGE AUDIT" "$KNOWNSTATE_ROOT/modules/storage/storage_audit.sh"
-        run_module_section "SECURITY BASELINE" "$KNOWNSTATE_ROOT/modules/security/security_audit.sh"
-        run_module_section "PACKAGE AUDIT" "$KNOWNSTATE_ROOT/modules/packages/package_audit.sh"
-        run_module_section "MAINTENANCE AUDIT" "$KNOWNSTATE_ROOT/modules/maintenance/maintenance_audit.sh"
-        run_module_section "HARDWARE & THERMAL" "$KNOWNSTATE_ROOT/modules/hardware/hardware_audit.sh"
+        run_module_section "SYSTEM HEALTH" "$KNOWNSTATE_OVERVIEW_MODULE_ROOT/health/health_check.sh"
+        run_module_section "BOOT & KERNEL ANALYSIS" "$KNOWNSTATE_OVERVIEW_MODULE_ROOT/boot/boot_audit.sh"
+        run_module_section "NETWORK HEALTH" "$KNOWNSTATE_OVERVIEW_MODULE_ROOT/network/network_audit.sh"
+        run_module_section "STORAGE AUDIT" "$KNOWNSTATE_OVERVIEW_MODULE_ROOT/storage/storage_audit.sh"
+        run_module_section "SECURITY BASELINE" "$KNOWNSTATE_OVERVIEW_MODULE_ROOT/security/security_audit.sh"
+        run_module_section "PACKAGE AUDIT" "$KNOWNSTATE_OVERVIEW_MODULE_ROOT/packages/package_audit.sh"
+        run_module_section "MAINTENANCE AUDIT" "$KNOWNSTATE_OVERVIEW_MODULE_ROOT/maintenance/maintenance_audit.sh"
+        run_module_section "HARDWARE & THERMAL" "$KNOWNSTATE_OVERVIEW_MODULE_ROOT/hardware/hardware_audit.sh"
         printf '\n============================================================\n'
         printf '  MODULE: BASELINE & TREND ANALYSIS\n'
         printf '============================================================\n'
@@ -135,8 +152,8 @@ generate_overview() {
         printf '============================================================\n'
         python3 "$KNOWNSTATE_ROOT/lib/drift_engine.py" record "$shared_findings"
 
-        if [[ -f "$KNOWNSTATE_ROOT/modules/diagnostics/diagnostics.sh" ]]; then
-            run_module_section "ENVIRONMENT & DIAGNOSTICS" "$KNOWNSTATE_ROOT/modules/diagnostics/diagnostics.sh"
+        if [[ -f "$KNOWNSTATE_OVERVIEW_MODULE_ROOT/diagnostics/diagnostics.sh" ]]; then
+            run_module_section "ENVIRONMENT & DIAGNOSTICS" "$KNOWNSTATE_OVERVIEW_MODULE_ROOT/diagnostics/diagnostics.sh"
         fi
     } > "$body_file"
 

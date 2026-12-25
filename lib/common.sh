@@ -13,8 +13,8 @@
 KNOWNSTATE_ROOT="${KNOWNSTATE_ROOT:-$(
     cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd
 )}"
-KNOWNSTATE_LOG_DIR="$KNOWNSTATE_ROOT/logs"
-KNOWNSTATE_LOG_FILE="$KNOWNSTATE_LOG_DIR/knownstate.log"
+KNOWNSTATE_LOG_DIR="${KNOWNSTATE_LOG_DIR:-$KNOWNSTATE_ROOT/logs}"
+KNOWNSTATE_LOG_FILE="${KNOWNSTATE_LOG_FILE:-$KNOWNSTATE_LOG_DIR/knownstate.log}"
 KNOWNSTATE_FINDINGS_ENGINE="$KNOWNSTATE_ROOT/lib/findings_engine.py"
 KNOWNSTATE_CATALOG_FILE="$KNOWNSTATE_ROOT/config/diagnostic_catalog.json"
 KNOWNSTATE_REPORTS_DIR="${KNOWNSTATE_REPORTS_DIR:-$KNOWNSTATE_ROOT/reports}"
@@ -22,11 +22,13 @@ KNOWNSTATE_RETENTION_ENGINE="$KNOWNSTATE_ROOT/lib/report_retention.py"
 KNOWNSTATE_NOTIFY_ENGINE="$KNOWNSTATE_ROOT/lib/notify_engine.py"
 KNOWNSTATE_SETTINGS_FILE="${KNOWNSTATE_SETTINGS_FILE:-$KNOWNSTATE_ROOT/config/settings.conf}"
 KNOWNSTATE_NOTIFY_STATE_DIR="${KNOWNSTATE_NOTIFY_STATE_DIR:-$KNOWNSTATE_ROOT/snapshots/notifications}"
+KNOWNSTATE_SNAPSHOT_DIR="${KNOWNSTATE_SNAPSHOT_DIR:-$KNOWNSTATE_ROOT/snapshots}"
 
 # Python report/notification helpers, child modules, and catalog
 # verification/diagnostic commands run through `bash -c` inherit these paths.
 export KNOWNSTATE_ROOT KNOWNSTATE_REPORTS_DIR KNOWNSTATE_SETTINGS_FILE \
-    KNOWNSTATE_NOTIFY_STATE_DIR
+    KNOWNSTATE_NOTIFY_STATE_DIR KNOWNSTATE_LOG_DIR KNOWNSTATE_LOG_FILE \
+    KNOWNSTATE_SNAPSHOT_DIR
 
 # Load tracked defaults followed by optional host-specific overrides.
 knownstate_source_settings() {
@@ -45,8 +47,6 @@ knownstate_source_settings() {
     fi
 }
 
-mkdir -p "$KNOWNSTATE_LOG_DIR"
-
 # ------------------------------------------------------------
 # Logging
 # ------------------------------------------------------------
@@ -59,6 +59,7 @@ log_write() {
     local level="$1"
     local message="$2"
 
+    mkdir -p -- "$(dirname -- "$KNOWNSTATE_LOG_FILE")" 2>/dev/null || true
     printf '[%s] [%s] %s\n' "$(timestamp)" "$level" "$message" >> "$KNOWNSTATE_LOG_FILE"
 }
 
@@ -183,6 +184,41 @@ knownstate_resolve_terminal_detail() {
     KNOWNSTATE_TERMINAL_DETAIL="$requested"
 }
 
+# Parse the standard flags shared by standalone report modules.
+# Usage: knownstate_parse_report_args <label> "<usage>" "<help-text>" "$@"
+# A non-empty help-text replaces the one-line Usage for help|-h|--help.
+knownstate_parse_report_args() {
+    local label="$1"
+    local usage="$2"
+    local help_text="$3"
+    shift 3
+
+    while (( $# > 0 )); do
+        case "$1" in
+            --full|--quiet|--json)
+                knownstate_resolve_terminal_detail "${1#--}" || exit 2
+                ;;
+            --notify)
+                KNOWNSTATE_NOTIFY_REQUESTED=1
+                ;;
+            help|-h|--help)
+                if [[ -n "$help_text" ]]; then
+                    printf '%s\n' "$help_text"
+                else
+                    info "Usage: $usage"
+                fi
+                exit 0
+                ;;
+            *)
+                error "Unexpected ${label} arguments: $*"
+                info "Usage: $usage"
+                exit 2
+                ;;
+        esac
+        shift
+    done
+}
+
 # Print the compact/quiet terminal digest for a saved report.
 knownstate_render_digest() {
     local mode="$1"
@@ -292,9 +328,6 @@ knownstate_notify_report() {
 #   full     stream exactly what the report contains (tee)
 #   compact  save the full report, print concerns plus fix hints
 #   quiet    save the full report, print counts and the report path
-#
-# `KNOWNSTATE_OVERVIEW_MODE=1` keeps the legacy capture used by
-# overview.sh, which composes its own master report.
 knownstate_report_module() {
     local module="$1"
     local title="$2"
@@ -356,6 +389,22 @@ knownstate_report_module() {
     knownstate_prune_reports "$module"
 }
 
+# Run an audit module body through the shared standalone/overview path.
+knownstate_finish_report_module() {
+    local module="$1"
+    local title="$2"
+    local audit_function="$3"
+    local hint="${4:-}"
+
+    if [[ "${KNOWNSTATE_OVERVIEW_MODE:-0}" == "1" ]]; then
+        # overview.sh composes the master report; keep this capture unchanged.
+        "$audit_function"
+        finalize_findings
+    else
+        knownstate_report_module "$module" "$title" "$audit_function" "$hint"
+    fi
+}
+
 # ------------------------------------------------------------
 # Utility helpers
 # ------------------------------------------------------------
@@ -367,8 +416,9 @@ command_exists() {
 knownstate_init() {
     mkdir -p \
         "$KNOWNSTATE_LOG_DIR" \
+        "$(dirname -- "$KNOWNSTATE_LOG_FILE")" \
         "$KNOWNSTATE_REPORTS_DIR" \
-        "$KNOWNSTATE_ROOT/snapshots" \
+        "$KNOWNSTATE_SNAPSHOT_DIR" \
         "$KNOWNSTATE_ROOT/backups"
     touch "$KNOWNSTATE_LOG_FILE"
 }
@@ -386,7 +436,6 @@ KNOWNSTATE_OWNS_FINDINGS_FILE=0
 # ------------------------------------------------------------
 
 KNOWNSTATE_VALID_SEVERITIES=" PASS INFO NOTICE WARN CRITICAL "
-KNOWNSTATE_DECLARED_PLACEHOLDERS=""
 KNOWNSTATE_CONTRACT_LOADED=0
 declare -A KNOWNSTATE_VALID_IDS=()
 
@@ -418,8 +467,6 @@ knownstate_load_contract() {
         fi
     done <<< "$id_output"
 
-    KNOWNSTATE_DECLARED_PLACEHOLDERS=$(python3 "$KNOWNSTATE_FINDINGS_ENGINE" \
-        list-placeholders "$KNOWNSTATE_CATALOG_FILE" 2>/dev/null | tr '\n' ' ')
     KNOWNSTATE_CONTRACT_LOADED=1
 }
 

@@ -1263,6 +1263,18 @@
         "sudo smartctl -H /dev/sda",
         "knownstate hardware"
       ]
+    },
+    "KNOWNSTATE_OVERVIEW_MODULE_FAILED": {
+      "category": "overview",
+      "default_severity": "WARN",
+      "title": "An overview audit module failed to complete",
+      "significance": "A sub-module exited with an error or was missing, so some checks are missing from this overview report.",
+      "plain_english": "One part of the overview check could not finish. Run that module by itself to see what went wrong.",
+      "diagnostics": [
+        "knownstate doctor",
+        "knownstate overview",
+        "tail -n 50 \"${KNOWNSTATE_LOG_FILE:-${KNOWNSTATE_ROOT:-$HOME/Knownstate}/logs/knownstate.log}\""
+      ]
     }
   }
 }

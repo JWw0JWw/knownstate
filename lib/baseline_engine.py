@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -20,8 +21,34 @@ from typing import Any, Dict, List, Optional
 KNOWNSTATE_ROOT = Path(
     os.environ.get("KNOWNSTATE_ROOT") or Path(__file__).resolve().parent.parent
 )
-SNAPSHOT_FILE = KNOWNSTATE_ROOT / "snapshots" / "baseline_history.json"
 MAX_HISTORY = 50
+
+
+def snapshot_file() -> Path:
+    override = os.environ.get("KNOWNSTATE_SNAPSHOT_DIR")
+    base = Path(override) if override else KNOWNSTATE_ROOT / "snapshots"
+    return base / "baseline_history.json"
+
+
+def write_json_atomic(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            dir=str(path.parent),
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2)
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
 
 
 def run_cmd(cmd: List[str]) -> str:
@@ -105,7 +132,9 @@ def collect_metrics() -> Dict[str, Any]:
         "failed_units": sorted(set(failed_units)),
     }
     
-def load_history(path: Path = SNAPSHOT_FILE) -> List[Dict[str, Any]]:
+def load_history(path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    if path is None:
+        path = snapshot_file()
     if not path.is_file():
         return []
     try:
@@ -115,11 +144,12 @@ def load_history(path: Path = SNAPSHOT_FILE) -> List[Dict[str, Any]]:
         return []
 
 
-def save_snapshot(snapshot: Dict[str, Any], path: Path = SNAPSHOT_FILE) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def save_snapshot(snapshot: Dict[str, Any], path: Optional[Path] = None) -> None:
+    if path is None:
+        path = snapshot_file()
     history = load_history(path)
     history.append(snapshot)
-    path.write_text(json.dumps(history[-MAX_HISTORY:], indent=2), encoding="utf-8")
+    write_json_atomic(path, history[-MAX_HISTORY:])
 
 
 def append_finding(findings_path: Optional[Path], sev: str, fid: str, msg: str, ev: str = "") -> None:

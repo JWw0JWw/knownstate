@@ -206,6 +206,12 @@ PY
 # Filesystem integrity & mount analysis (read-only)
 # ------------------------------------------------------------
 
+# Decode the octal escapes used by fstab(5) for spaces, tabs, newlines,
+# and backslashes in mount paths (\040, \011, \012, \134).
+decode_fstab_path() {
+    printf '%b' "$1"
+}
+
 check_mount_integrity() {
     section "Filesystem Mount Integrity"
 
@@ -216,15 +222,16 @@ check_mount_integrity() {
             | awk '$4 ~ /(^|,)ro(,|$)/ {print $0}')
     fi
 
-    local missing_mounts=""
+    local missing_mounts="" mount_target
     if [[ -r /etc/fstab ]] && command_exists findmnt; then
         while read -r fs_spec fs_file fs_vfstype fs_mntops _ _; do
             [[ -z "$fs_spec" || "$fs_spec" == \#* ]] && continue
             [[ "$fs_vfstype" == "swap" || "$fs_file" == "none" ]] && continue
             [[ ",${fs_mntops}," == *",noauto,"* ]] && continue
 
-            if ! findmnt -rn --target "$fs_file" >/dev/null 2>&1; then
-                missing_mounts+="${fs_file} (${fs_spec})\n"
+            mount_target=$(decode_fstab_path "$fs_file")
+            if ! findmnt -rn --target "$mount_target" >/dev/null 2>&1; then
+                missing_mounts+="${mount_target} (${fs_spec})"$'\n'
             fi
         done < /etc/fstab
     fi
@@ -242,10 +249,10 @@ check_mount_integrity() {
 
     if [[ -n "$missing_mounts" ]]; then
         warning "Configured /etc/fstab mount(s) are not currently mounted:"
-        printf '%b' "$missing_mounts" | sed 's/^/  /'
+        printf '%s' "$missing_mounts" | sed 's/^/  /'
         record_finding "WARN" "KNOWNSTATE_FSTAB_MISSING_MOUNT" \
             "One or more /etc/fstab entries are not mounted" \
-            "$(printf '%b' "$missing_mounts" | tr '\n' '; ')" ""
+            "$(printf '%s' "$missing_mounts" | tr '\n' '; ')" ""
         mount_issues=1
     fi
 
@@ -265,26 +272,8 @@ if [[ -n "${KNOWNSTATE_STORAGE_AUDIT_NO_AUTORUN:-}" ]]; then
     return 0 2>/dev/null || exit 0
 fi
 
-while (( $# > 0 )); do
-    case "$1" in
-        --full|--quiet|--json)
-            knownstate_resolve_terminal_detail "${1#--}" || exit 2
-            ;;
-        --notify)
-            KNOWNSTATE_NOTIFY_REQUESTED=1
-            ;;
-        help|-h|--help)
-            info "Usage: knownstate storage [--json|--full|--quiet] [--notify]"
-            exit 0
-            ;;
-        *)
-            error "Unexpected storage arguments: $*"
-            info "Usage: knownstate storage [--json|--full|--quiet] [--notify]"
-            exit 2
-            ;;
-    esac
-    shift
-done
+knownstate_parse_report_args "storage" \
+    "knownstate storage [--json|--full|--quiet] [--notify]" "" "$@"
 
 # Start findings only after flags validate so invalid usage leaks nothing.
 init_findings "storage"
@@ -299,11 +288,5 @@ run_storage_audit() {
     check_duplicate_summary
 }
 
-if [[ "${KNOWNSTATE_OVERVIEW_MODE:-0}" == "1" ]]; then
-    # overview.sh composes the master report; keep this capture unchanged.
-    run_storage_audit
-    finalize_findings
-else
-    knownstate_report_module "storage" "KNOWNSTATE STORAGE AUDIT" \
-        run_storage_audit "knownstate storage --full"
-fi
+knownstate_finish_report_module "storage" "KNOWNSTATE STORAGE AUDIT" \
+    run_storage_audit "knownstate storage --full"

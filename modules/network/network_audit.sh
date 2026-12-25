@@ -23,26 +23,8 @@ if [[ -n "${KNOWNSTATE_NETWORK_NO_AUTORUN:-}" ]]; then
     return 0 2>/dev/null || exit 0
 fi
 
-while (( $# > 0 )); do
-    case "$1" in
-        --full|--quiet|--json)
-            knownstate_resolve_terminal_detail "${1#--}" || exit 2
-            ;;
-        --notify)
-            KNOWNSTATE_NOTIFY_REQUESTED=1
-            ;;
-        help|-h|--help)
-            info "Usage: knownstate network [--json|--full|--quiet] [--notify]"
-            exit 0
-            ;;
-        *)
-            error "Unexpected network arguments: $*"
-            info "Usage: knownstate network [--json|--full|--quiet] [--notify]"
-            exit 2
-            ;;
-    esac
-    shift
-done
+knownstate_parse_report_args "network" \
+    "knownstate network [--json|--full|--quiet] [--notify]" "" "$@"
 
 # Start findings only after flags validate so invalid usage leaks nothing.
 init_findings "network"
@@ -263,11 +245,5 @@ run_network_audit() {
     check_listening_exposure
 }
 
-if [[ "${KNOWNSTATE_OVERVIEW_MODE:-0}" == "1" ]]; then
-    # overview.sh composes the master report; keep this capture unchanged.
-    run_network_audit
-    finalize_findings
-else
-    knownstate_report_module "network" "KNOWNSTATE NETWORK AUDIT" \
-        run_network_audit "knownstate network --full"
-fi
+knownstate_finish_report_module "network" "KNOWNSTATE NETWORK AUDIT" \
+    run_network_audit "knownstate network --full"
