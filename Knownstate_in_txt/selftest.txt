@@ -63,6 +63,9 @@ test_core_files() {
         "$KNOWNSTATE_ROOT/knownstate"
         "$KNOWNSTATE_ROOT/lib/common.sh"
         "$KNOWNSTATE_ROOT/lib/findings_engine.py"
+        "$KNOWNSTATE_ROOT/lib/bundle_engine.py"
+        "$KNOWNSTATE_ROOT/modules/resolve/resolve.sh"
+        "$KNOWNSTATE_ROOT/modules/bundle/bundle.sh"
         "$KNOWNSTATE_ROOT/config/settings.conf"
         "$KNOWNSTATE_ROOT/config/diagnostic_catalog.json"
         "$KNOWNSTATE_ROOT/CHANGELOG.md"
@@ -1253,7 +1256,7 @@ EOF
 
     if [[ "$compact_digest" == *"CONCERNS (2)"* ]] \
         && [[ "$compact_digest" == *"[WARN] KNOWNSTATE_SERVICE_FAILURE (selftest)"* ]] \
-        && [[ "$compact_digest" == *"→ systemctl restart demo.service"* ]] \
+        && [[ "$compact_digest" == *"→ [Level 3 — review & manual confirm] systemctl restart demo.service"* ]] \
         && [[ "$compact_digest" == *"Full detail: knownstate test --full"* ]]; then
         record_pass "compact digest lists concerns with fix hints"
     else
@@ -2733,7 +2736,7 @@ checks = [
     warn["actionable"] is True,
     warn["remediation_level"] == 3,
     warn["remediation_command"] == "systemctl restart demo.service",
-    warn["investigate_command"] == "knownstate investigate KNOWNSTATE_SERVICE_FAILURE",
+    warn["investigate_command"] == "knownstate investigate KNOWNSTATE_SERVICE_FAILURE UNIT=demo.service",
     warn["context"].get("UNIT") == "demo.service",
     bool(warn["title"]) and bool(warn["category"]),
 ]
@@ -3622,6 +3625,531 @@ EOF
 }
 
 # ------------------------------------------------------------
+# 30. v0.9.0 Milestone 3 — Interactive Guided Resolution
+# ------------------------------------------------------------
+
+test_v090_resolve() {
+    section "30. v0.9.0 Interactive Guided Resolution"
+
+    local cli="$KNOWNSTATE_ROOT/knownstate"
+    local sandbox catalog reports_dir empty_reports marker preview
+    local status=0 output="" bad_option=0 bad_arg=0 help_status=0
+
+    sandbox=$(mktemp -d "/tmp/knownstate_resolve_test.XXXXXX")
+    catalog="$sandbox/catalog.json"
+    reports_dir="$sandbox/reports"
+    empty_reports="$sandbox/empty_reports"
+    marker="$sandbox/resolve_marker.txt"
+    preview="$sandbox/resolve_preview.txt"
+    mkdir -p "$reports_dir" "$empty_reports"
+
+    python3 - "$catalog" <<'PY'
+import json, sys
+from pathlib import Path
+
+def finding(fid, severity, title, plain, remediation=None):
+    entry = {
+        "category": "test",
+        "default_severity": severity,
+        "title": title,
+        "significance": "Synthetic finding used by the self-test.",
+        "plain_english": plain,
+        "diagnostics": ["echo diagnostic"],
+    }
+    if remediation is not None:
+        entry["remediation"] = remediation
+    return entry
+
+findings = {
+    "KNOWNSTATE_TEST_L1": finding(
+        "KNOWNSTATE_TEST_L1",
+        "NOTICE",
+        "Synthetic level 1 finding",
+        "Safe cleanup for {UNIT}.",
+        {
+            "level": 1,
+            "description": "Synthetic level 1 cleanup",
+            "command": 'printf "L1 action\\n" >> "$KNOWNSTATE_RESOLVE_TEST_MARKER"; echo l1-action',
+            "requires_confirm": False,
+            "dry_run": None,
+            "verify": 'grep -q "L1 action" "$KNOWNSTATE_RESOLVE_TEST_MARKER" && echo l1-verified',
+        },
+    ),
+    "KNOWNSTATE_TEST_L2": finding(
+        "KNOWNSTATE_TEST_L2",
+        "NOTICE",
+        "Synthetic level 2 for {UNIT}",
+        "Previewed cleanup for {UNIT}.",
+        {
+            "level": 2,
+            "description": "Synthetic level 2 cleanup",
+            "command": 'printf "L2 action %s\\n" "{UNIT}" >> "$KNOWNSTATE_RESOLVE_TEST_MARKER"; echo l2-action',
+            "requires_confirm": True,
+            "dry_run": 'printf "L2 preview %s\\n" "{UNIT}" >> "$KNOWNSTATE_RESOLVE_TEST_PREVIEW"; echo l2-preview',
+            "verify": 'grep -q "L2 action demo.service" "$KNOWNSTATE_RESOLVE_TEST_MARKER" && echo l2-verified',
+        },
+    ),
+    "KNOWNSTATE_TEST_L3": finding(
+        "KNOWNSTATE_TEST_L3",
+        "WARN",
+        "Synthetic level 3 for {UNIT}",
+        "Manual repair is required for {UNIT}.",
+        {
+            "level": 3,
+            "description": "Synthetic level 3 repair",
+            "command": 'printf "%s\\n" "L3 repair {UNIT}"',
+            "requires_confirm": True,
+            "dry_run": 'printf "L3 preview %s\\n" "{UNIT}" >> "$KNOWNSTATE_RESOLVE_TEST_PREVIEW"; echo l3-preview',
+            "verify": "echo l3-verify",
+        },
+    ),
+    "KNOWNSTATE_TEST_L4": finding(
+        "KNOWNSTATE_TEST_L4",
+        "CRITICAL",
+        "Synthetic level 4 manual finding",
+        "Manual guidance only for {UNIT}.",
+        {
+            "level": 4,
+            "description": "Synthetic level 4 manual step",
+            "guidance": "Inspect {UNIT} by hand; never automate a repair.",
+            "requires_confirm": True,
+            "dry_run": None,
+            "verify": "echo l4-verify",
+        },
+    ),
+    "KNOWNSTATE_TEST_NO_FIX": finding(
+        "KNOWNSTATE_TEST_NO_FIX",
+        "NOTICE",
+        "Synthetic no-fix finding",
+        "No automated fix exists.",
+    ),
+}
+payload = {
+    "schema_version": "1.1",
+    "placeholder_schema": {"allowed": ["UNIT", "SCOPE_FLAG"]},
+    "findings": findings,
+}
+Path(sys.argv[1]).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+PY
+
+    if python3 "$KNOWNSTATE_FINDINGS_ENGINE" validate-catalog "$catalog" >/dev/null 2>&1; then
+        record_pass "resolve sandbox catalog validates cleanly"
+    else
+        record_fail "resolve sandbox catalog is invalid"
+    fi
+
+    resolve_with_pty() {
+        local answer="$1"
+        shift
+        python3 - "$answer" "$@" <<'PY'
+import os, pty, subprocess, sys
+
+answer = sys.argv[1]
+command = sys.argv[2:]
+master, slave = pty.openpty()
+process = subprocess.Popen(
+    command,
+    stdin=slave,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT,
+    text=True,
+)
+os.close(slave)
+try:
+    os.write(master, (answer + "\n").encode())
+except OSError:
+    pass
+output, _ = process.communicate(timeout=30)
+os.close(master)
+sys.stdout.write(output)
+sys.exit(process.returncode)
+PY
+    }
+
+    local -a resolve_env=(
+        "KNOWNSTATE_CATALOG_FILE=$catalog"
+        "KNOWNSTATE_REPORTS_DIR=$reports_dir"
+        "KNOWNSTATE_LOG_FILE=$sandbox/logs/knownstate.log"
+        "KNOWNSTATE_LAST_SEEN_FILE=$sandbox/last_seen"
+        "KNOWNSTATE_RESOLVE_TEST_MARKER=$marker"
+        "KNOWNSTATE_RESOLVE_TEST_PREVIEW=$preview"
+    )
+
+    status=0
+    output=$(env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_TEST_L1 UNIT=demo.service < /dev/null 2>&1) || status=$?
+    if (( status == 0 )) && [[ "$output" == *"Synthetic level 1 finding"* ]] \
+        && [[ "$output" == *"In Plain English : Safe cleanup for demo.service."* ]] \
+        && [[ "$output" == *"Safety Level     : [Level 1]"* ]] \
+        && [[ "$output" == *"not a terminal"* ]] && [[ ! -e "$marker" ]]; then
+        record_pass "resolve Level 1 shows details and refuses non-interactive stdin"
+    else
+        record_fail "resolve Level 1 non-interactive refusal failed (exit $status)"
+    fi
+
+    rm -f -- "$marker" "$preview"
+    status=0
+    output=$(env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_TEST_L2 UNIT=demo.service < /dev/null 2>&1) || status=$?
+    if (( status == 0 )) && [[ "$output" == *"l2-preview"* ]] \
+        && [[ "$output" == *"not a terminal"* ]] \
+        && [[ ! -e "$marker" ]] && grep -q 'L2 preview demo.service' "$preview" 2>/dev/null; then
+        record_pass "resolve Level 2 runs the preview and stops on non-interactive stdin"
+    else
+        record_fail "resolve Level 2 preview or non-interactive refusal failed (exit $status)"
+    fi
+
+    rm -f -- "$marker" "$preview"
+    status=0
+    output=$(resolve_with_pty "n" env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_TEST_L2 UNIT=demo.service 2>&1) || status=$?
+    if (( status == 0 )) \
+        && [[ "$output" == *"Run this Level 2 action now? [y/N]: "* ]] \
+        && [[ "$output" == *"Cancelled. No changes were made."* ]] \
+        && [[ ! -e "$marker" ]] && grep -q 'L2 preview demo.service' "$preview" 2>/dev/null; then
+        record_pass "resolve Level 2 cancels cleanly on N without running the action"
+    else
+        record_fail "resolve Level 2 cancel on N failed (exit $status)"
+    fi
+
+    rm -f -- "$marker" "$preview"
+    status=0
+    output=$(resolve_with_pty "y" env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_TEST_L1 UNIT=demo.service 2>&1) || status=$?
+    if (( status == 0 )) \
+        && [[ "$output" == *"Run this Level 1 action now? [y/N]: "* ]] \
+        && [[ "$output" == *"l1-action"* ]] \
+        && [[ "$output" == *"Verification passed."* ]] \
+        && grep -q 'L1 action' "$marker" 2>/dev/null; then
+        record_pass "resolve Level 1 runs the action and verify after y"
+    else
+        record_fail "resolve Level 1 action execution failed (exit $status)"
+    fi
+
+    rm -f -- "$marker" "$preview"
+    status=0
+    output=$(resolve_with_pty "y" env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_TEST_L2 UNIT=demo.service 2>&1) || status=$?
+    if (( status == 0 )) \
+        && [[ "$output" == *"Run this Level 2 action now? [y/N]: "* ]] \
+        && [[ "$output" == *"Verification passed."* ]] \
+        && grep -q 'L2 action demo.service' "$marker" 2>/dev/null \
+        && grep -q 'L2 preview demo.service' "$preview" 2>/dev/null; then
+        record_pass "resolve Level 2 runs preview, action, and verify after y"
+    else
+        record_fail "resolve Level 2 action execution failed (exit $status)"
+    fi
+
+    rm -f -- "$marker" "$preview"
+    status=0
+    output=$(env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_TEST_L3 UNIT=manual.service < /dev/null 2>&1) || status=$?
+    if (( status == 0 )) && [[ "$output" == *"l3-preview"* ]] \
+        && grep -q 'L3 preview manual.service' "$preview" 2>/dev/null \
+        && [[ "$output" == *"[Level 3 — Manual Confirmation Required]"* ]] \
+        && [[ "$output" == *'Repair : printf "%s\n" "L3 repair manual.service"'* ]] \
+        && [[ "$output" == *"Verify : echo l3-verify"* ]] \
+        && [[ "$output" != *"Verification passed"* ]] && [[ ! -e "$marker" ]]; then
+        record_pass "resolve Level 3 previews and prints manual repair and verify commands"
+    else
+        record_fail "resolve Level 3 behavior failed (exit $status)"
+    fi
+
+    status=0
+    output=$(env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_TEST_L4 UNIT=critical.service < /dev/null 2>&1) || status=$?
+    if (( status == 0 )) \
+        && [[ "$output" == *"[Level 4 — Manual Intervention Only]"* ]] \
+        && [[ "$output" == *"Guidance : Inspect critical.service by hand; never automate a repair."* ]] \
+        && [[ "$output" == *"No command is executed automatically"* ]] && [[ ! -e "$marker" ]]; then
+        record_pass "resolve Level 4 prints manual guidance only and exits 0"
+    else
+        record_fail "resolve Level 4 behavior failed (exit $status)"
+    fi
+
+    status=0
+    output=$(env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_TEST_NO_FIX < /dev/null 2>&1) || status=$?
+    if (( status == 0 )) && [[ "$output" == *"No automated remediation is defined"* ]]; then
+        record_pass "resolve handles a catalog finding without remediation"
+    else
+        record_fail "resolve no-remediation finding failed (exit $status)"
+    fi
+
+    status=0
+    output=$(env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_NOT_IN_CATALOG < /dev/null 2>&1) || status=$?
+    if (( status == 1 )) && [[ "$output" == *"Unknown Finding ID"* ]]; then
+        record_pass "resolve exits 1 for an unknown Finding ID"
+    else
+        record_fail "resolve unknown Finding ID did not exit 1 (exit $status)"
+    fi
+
+    env "${resolve_env[@]}" bash "$cli" resolve --bogus \
+        < /dev/null >/dev/null 2>&1 || bad_option=$?
+    env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_TEST_L1 badarg < /dev/null >/dev/null 2>&1 || bad_arg=$?
+    env "${resolve_env[@]}" bash "$cli" resolve --help \
+        < /dev/null >/dev/null 2>&1 || help_status=$?
+    if (( bad_option == 2 && bad_arg == 2 && help_status == 0 )); then
+        record_pass "resolve rejects invalid usage with exit 2 and help exits 0"
+    else
+        record_fail "resolve usage exit codes wrong (option=$bad_option arg=$bad_arg help=$help_status)"
+    fi
+
+    status=0
+    output=$(env "${resolve_env[@]}" bash "$cli" resolve \
+        < /dev/null 2>&1) || status=$?
+    if (( status == 0 )) && [[ "$output" == *"No overview report found"* ]] \
+        && [[ "$output" == *"knownstate overview"* ]]; then
+        record_pass "resolve with no report prints a quick overview prompt"
+    else
+        record_fail "resolve no-report prompt failed (exit $status)"
+    fi
+
+    cat > "$reports_dir/overview_20260101_000000.txt" <<'REPORT'
+KNOWNSTATE OVERVIEW
+PRIORITY FINDINGS
+  - [WARN] KNOWNSTATE_TEST_L3 [ACTIONABLE] (test) Synthetic level 3
+  - [CRITICAL] KNOWNSTATE_TEST_L4 [ACTIONABLE] (test) Synthetic level 4
+  - [NOTICE] KNOWNSTATE_TEST_L1 [ACTIONABLE] (test) Synthetic level 1
+  - [NOTICE] KNOWNSTATE_TEST_NO_FIX (test) Synthetic no fix
+DIAGNOSTIC ACTIONS
+[WARN] KNOWNSTATE_TEST_L3 [ACTIONABLE] (test)
+  Resolve      : knownstate resolve KNOWNSTATE_TEST_L3 UNIT=manual.service
+REPORT
+
+    status=0
+    output=$(env "${resolve_env[@]}" bash "$cli" resolve \
+        < /dev/null 2>&1) || status=$?
+    if (( status == 0 )) && [[ "$output" == *"KNOWNSTATE_TEST_L3"* ]] \
+        && [[ "$output" == *"knownstate resolve KNOWNSTATE_TEST_L3 UNIT=manual.service"* ]] \
+        && [[ "$output" == *"[Level 4 — manual guidance only]"* ]] \
+        && [[ "$output" == *"[Level 3 — review & manual confirm]"* ]] \
+        && [[ "$output" == *"[Level 1]"* ]] \
+        && [[ "$output" == *"[Manual review] KNOWNSTATE_TEST_NO_FIX"* ]]; then
+        record_pass "resolve lists active findings with tiers and exact commands"
+    else
+        record_fail "resolve active-finding listing incomplete (exit $status)"
+    fi
+
+    rm -rf -- "$sandbox"
+}
+
+# ------------------------------------------------------------
+# 31. v0.9.0 Milestone 3 — Sanitized Support Bundle
+# ------------------------------------------------------------
+
+test_v090_bundle() {
+    section "31. v0.9.0 Sanitized Support Bundle"
+
+    local cli="$KNOWNSTATE_ROOT/knownstate"
+    local sandbox home config_dir fake_modules bundle_file extract_dir
+    local status=0 output="" listing="" missing_members="" probe=""
+    local overwrite_status=0 overwrite_output="" before_hash after_hash
+    local bad_option=0 missing_output=0 help_status=0
+
+    sandbox=$(mktemp -d "/tmp/knownstate_bundle_suite.XXXXXX")
+    home="$sandbox/home"
+    config_dir="$sandbox/config"
+    fake_modules="$sandbox/modules"
+    extract_dir="$sandbox/extract"
+    bundle_file="$sandbox/out/knownstate-support.tar.gz"
+    mkdir -p "$home" "$config_dir" "$sandbox/reports" "$sandbox/notify" \
+        "$sandbox/snapshots" "$sandbox/logs" "$extract_dir"
+
+    cp "$KNOWNSTATE_ROOT/config/settings.conf" "$config_dir/settings.conf"
+    cat > "$config_dir/local.conf" <<'EOF'
+DISK_WARN_PERCENT=70
+TIMER_INTERVAL_HEALTH="hourly"
+BUNDLE_API_KEY=do-not-leak
+BUNDLE_RAW_SECRET=do-not-leak-raw
+EOF
+
+    local module other
+    for module in health/health_check.sh boot/boot_audit.sh \
+        network/network_audit.sh storage/storage_audit.sh \
+        security/security_audit.sh packages/package_audit.sh \
+        maintenance/maintenance_audit.sh hardware/hardware_audit.sh \
+        diagnostics/diagnostics.sh; do
+        mkdir -p -- "$fake_modules/$(dirname -- "$module")"
+    done
+    cat > "$fake_modules/health/health_check.sh" <<'SH'
+#!/usr/bin/env bash
+printf '[PASS] Synthetic bundle health check\n'
+printf 'user=%s\n' "${USER:-}"
+printf 'home=%s\n' "${HOME:-}"
+printf 'host=%s\n' "$(hostname)"
+printf 'ipv4=203.0.113.42 other=198.51.100.7 loop=127.0.0.1\n'
+printf 'ipv6=2001:db8::5 loop6=::1\n'
+printf 'mac=AA:BB:CC:DD:EE:FF\n'
+printf 'uuid=12345678-1234-5678-1234-567812345678\n'
+printf 'disk=/dev/disk/by-uuid/12345678-1234-5678-1234-567812345678\n'
+SH
+    for other in boot/boot_audit.sh network/network_audit.sh \
+        storage/storage_audit.sh security/security_audit.sh \
+        packages/package_audit.sh maintenance/maintenance_audit.sh \
+        hardware/hardware_audit.sh diagnostics/diagnostics.sh; do
+        cat > "$fake_modules/$other" <<'SH'
+#!/usr/bin/env bash
+printf '[PASS] Synthetic module ok\n'
+SH
+    done
+
+    local -a bundle_env=(
+        "USER=bundleuser"
+        "LOGNAME=bundleuser"
+        "HOME=$home"
+        "KNOWNSTATE_SETTINGS_FILE=$config_dir/settings.conf"
+        "KNOWNSTATE_OVERVIEW_MODULE_ROOT=$fake_modules"
+        "KNOWNSTATE_REPORTS_DIR=$sandbox/reports"
+        "KNOWNSTATE_NOTIFY_STATE_DIR=$sandbox/notify"
+        "KNOWNSTATE_SNAPSHOT_DIR=$sandbox/snapshots"
+        "KNOWNSTATE_LOG_DIR=$sandbox/logs"
+        "KNOWNSTATE_LOG_FILE=$sandbox/logs/knownstate.log"
+        "KNOWNSTATE_LAST_SEEN_FILE=$sandbox/last_seen"
+    )
+
+    status=0
+    output=$(env "${bundle_env[@]}" bash "$cli" bundle \
+        --output "$bundle_file" < /dev/null 2>&1) || status=$?
+    if (( status == 0 )) && [[ -s "$bundle_file" ]]; then
+        listing=$(tar -tzf "$bundle_file" 2>/dev/null || true)
+        for module in MANIFEST.txt version.txt doctor.txt timer_status.txt \
+            overview.json overview_report.txt settings.txt; do
+            grep -qx "$module" <<< "$listing" || missing_members+="$module "
+        done
+        tar -xzf "$bundle_file" -C "$extract_dir" 2>/dev/null || true
+    fi
+
+    probe=$(python3 - "$extract_dir" "$home" "$(hostname)" \
+        "$(hostname -f 2>/dev/null || hostname)" <<'PY'
+import json, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+home = sys.argv[2]
+hosts = [
+    h for h in sys.argv[3:5]
+    if h and h.lower() not in ("localhost", "localhost.localdomain")
+]
+if not root.is_dir():
+    print("bad:no-extract")
+    raise SystemExit(0)
+
+texts = {}
+for path in sorted(root.iterdir()):
+    if path.is_file():
+        texts[path.name] = path.read_text(encoding="utf-8", errors="replace")
+manifest = texts.get("MANIFEST.txt", "")
+collected = "\n".join(
+    text for name, text in texts.items() if name != "MANIFEST.txt"
+)
+settings = texts.get("settings.txt", "")
+try:
+    overview = json.loads(texts.get("overview.json", ""))
+    json_ok = isinstance(overview, dict) and overview.get("schema_version") == "1.0"
+except ValueError:
+    json_ok = False
+
+forbidden = [
+    "bundleuser",
+    home,
+    *hosts,
+    "203.0.113.42",
+    "198.51.100.7",
+    "2001:db8::5",
+    "AA:BB:CC:DD:EE:FF",
+    "aa:bb:cc:dd:ee:ff",
+    "12345678-1234-5678-1234-567812345678",
+    "do-not-leak",
+    "BUNDLE_API_KEY",
+    "BUNDLE_RAW_SECRET",
+]
+checks = [
+    json_ok,
+    all(
+        name in manifest
+        for name in (
+            "version.txt",
+            "doctor.txt",
+            "timer_status.txt",
+            "overview.json",
+            "overview_report.txt",
+            "settings.txt",
+            "MANIFEST.txt",
+        )
+    ),
+    all(
+        rule in manifest
+        for rule in (
+            "$USER",
+            "<USER>",
+            "$HOME",
+            "<HOME>",
+            "hostname and FQDN",
+            "<HOST>",
+            "<IP_N>",
+            "<MAC_N>",
+            "<UUID_N>",
+        )
+    ),
+    all(secret not in collected for secret in forbidden),
+    "<USER>" in collected,
+    "<HOME>" in collected,
+    "<HOST>" in collected,
+    "<IP_1>" in collected,
+    "<IP_2>" in collected,
+    "<MAC_1>" in collected,
+    "<UUID_1>" in collected,
+    "127.0.0.1" in collected,
+    "::1" in collected,
+    "DISK_WARN_PERCENT=70" in settings,
+    "TIMER_INTERVAL_HEALTH=hourly" in settings,
+]
+print("ok" if all(checks) else "bad:" + ",".join(
+    str(index) for index, value in enumerate(checks) if not value
+))
+PY
+)
+
+    if (( status == 0 )) && [[ -z "$missing_members" ]] \
+        && [[ "$probe" == "ok" ]]; then
+        record_pass "bundle creates an inspectable archive with redacted identifiers"
+    else
+        record_fail "bundle archive or redaction check failed (exit $status, members: ${missing_members:-none}, probe: $probe)"
+    fi
+
+    printf 'keep-me\n' > "$sandbox/existing.tar.gz"
+    before_hash=$(sha256sum "$sandbox/existing.tar.gz" | cut -d' ' -f1)
+    overwrite_status=0
+    overwrite_output=$(env "${bundle_env[@]}" bash "$cli" bundle \
+        --output "$sandbox/existing.tar.gz" < /dev/null 2>&1) || overwrite_status=$?
+    after_hash=$(sha256sum "$sandbox/existing.tar.gz" | cut -d' ' -f1)
+    if (( overwrite_status == 1 )) \
+        && [[ "$overwrite_output" == *"Refusing to overwrite existing file"* ]] \
+        && [[ "$before_hash" == "$after_hash" ]]; then
+        record_pass "bundle refuses to overwrite an existing output file"
+    else
+        record_fail "bundle overwrite refusal failed (exit $overwrite_status)"
+    fi
+
+    env "${bundle_env[@]}" bash "$cli" bundle --bogus \
+        < /dev/null >/dev/null 2>&1 || bad_option=$?
+    env "${bundle_env[@]}" bash "$cli" bundle --output \
+        < /dev/null >/dev/null 2>&1 || missing_output=$?
+    env "${bundle_env[@]}" bash "$cli" bundle --help \
+        < /dev/null >/dev/null 2>&1 || help_status=$?
+    if (( bad_option == 2 && missing_output == 2 && help_status == 0 )); then
+        record_pass "bundle rejects invalid usage with exit 2 and help exits 0"
+    else
+        record_fail "bundle usage exit codes wrong (option=$bad_option missing=$missing_output help=$help_status)"
+    fi
+
+    rm -rf -- "$sandbox"
+}
+
+# ------------------------------------------------------------
 # Main execution
 # ------------------------------------------------------------
 
@@ -3655,6 +4183,8 @@ test_whats_new_and_upgrade_notice
 test_user_unit_diagnostics
 test_v090_core_hygiene
 test_v090_configuration_validation
+test_v090_resolve
+test_v090_bundle
 
 section "Self-Test Summary"
 info "Checks Passed : $PASS_COUNT"

@@ -174,6 +174,44 @@ knownstate timer disable overview
 If you do not want scheduled reports, skip this step. Knownstate never enables
 a timer on its own. Do not run `knownstate timer` with `sudo`.
 
+## Guided Resolution & Sharing a Support Bundle
+
+When a concern shows up and you want help fixing it, run:
+
+```bash
+knownstate resolve
+```
+
+This reads your latest `overview` report and lists the active findings with
+their safety level and the exact next command. Pick one and run it:
+
+```bash
+knownstate resolve KNOWNSTATE_APT_CACHE_LARGE
+knownstate resolve KNOWNSTATE_SERVICE_FAILURE UNIT=foo.service SCOPE_FLAG=--user
+```
+
+For Level 1 and Level 2 findings, Knownstate shows a preview, asks
+`Run this Level <N> action now? [y/N]: `, and only runs the fix if you type `y`.
+It then checks the result right away. If you type `n`, press Enter, or run the
+command from a script, it stops safely with no changes. Level 3 findings show
+the repair and check commands for you to copy and run yourself. Level 4
+findings show guidance only and never run anything automatically.
+
+Need to report a problem on GitHub? Create a support bundle first:
+
+```bash
+knownstate bundle
+```
+
+This creates `reports/knownstate_bundle_<date>_<time>.tar.gz`, a read-only
+support archive with the version, `doctor` output, timer status, the latest
+overview report, and a small set of safe settings. It replaces your user name,
+home folder, host name, IP addresses, MAC addresses, and disk UUIDs with short
+tokens such as `<USER>`, `<HOME>`, `<HOST>`, `<IP_1>`, and `<UUID_1>`. Read
+`MANIFEST.txt` inside the archive before you attach it to an Issue or
+Discussion. Add `--output PATH` to choose another file name. It never asks for
+`sudo` and never changes your system.
+
 ## See What's New & Update Knownstate
 
 You can read the release notes offline at any time:
@@ -230,8 +268,10 @@ Have a question or a problem?
   [feature request](https://github.com/JWw0JWw/knownstate/issues/new?template=feature_request.md)
   templates that ask for the details needed to help you.
 
-When sharing output, remove any personal information such as usernames or host
-names first.
+When sharing output, run `knownstate bundle` first and inspect `MANIFEST.txt`
+before you attach the archive. It replaces usernames, home paths, host names,
+IP addresses, MAC addresses, and UUIDs with tokens. If you paste a report by
+hand, remove personal information such as usernames or host names first.
 
 For the full technical documentation, module list, configuration options, and
 safety tiers, see [README.md](README.md). For the built-in help, run

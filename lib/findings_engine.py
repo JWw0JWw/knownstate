@@ -9,6 +9,7 @@
 import json
 import os
 import re
+import shlex
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -165,6 +166,39 @@ def substitute_placeholders(command: str, context: Dict[str, str]) -> str:
     return re.sub(r"[ \t]{2,}", " ", result).strip()
 
 
+TIER_LABELS = {
+    1: "[Level 1]",
+    2: "[Level 2 — preview & confirm]",
+    3: "[Level 3 — review & manual confirm]",
+    4: "[Level 4 — manual guidance only]",
+}
+
+
+def tier_label(level: int) -> str:
+    return TIER_LABELS.get(level, f"[Level {level}]")
+
+
+def context_arguments(finding: Finding) -> List[str]:
+    return [f"{key}={value}" for key, value in finding.context.items()]
+
+
+def investigate_command(finding: Finding) -> str:
+    return shlex.join(
+        [
+            "knownstate",
+            "investigate",
+            finding.finding_id,
+            *context_arguments(finding),
+        ]
+    )
+
+
+def resolve_command(finding: Finding) -> str:
+    return shlex.join(
+        ["knownstate", "resolve", finding.finding_id, *context_arguments(finding)]
+    )
+
+
 def compute_counts(findings: List[Finding], catalog: Dict[str, dict]) -> Dict[str, int]:
     counts = {
         "PASS": 0,
@@ -224,6 +258,7 @@ def render_action_blocks(
                 lines.append(f"    {step}. {command}")
         else:
             lines.append("  Investigate  : Review module output above for details.")
+        lines.append(f"  Resolve      : {resolve_command(finding)}")
 
     return lines
 
@@ -440,7 +475,8 @@ def render_overview_sections(
                 entry = catalog.get(item.finding_id, {})
                 tag = " [ACTIONABLE]" if is_actionable(item, catalog) else ""
                 out.append(
-                    f"  - [{item.severity}]{tag} ({item.module}) {item.message}"
+                    f"  - [{item.severity}] {item.finding_id}{tag} "
+                    f"({item.module}) {item.message}"
                 )
 
         out.extend(render_remediation_candidates(findings, catalog))
@@ -455,16 +491,22 @@ def render_overview_sections(
 
 def digest_fix_commands(finding: Finding, catalog: Dict[str, dict]) -> List[str]:
     commands: List[str] = []
-    remediation = remediation_entry(finding, catalog)
+    remediation = catalog.get(finding.finding_id, {}).get("remediation")
 
     if remediation:
-        command = substitute_placeholders(
-            remediation.get("command", "") or "", finding.context
-        )
-        if command:
-            commands.append(command)
+        level = remediation_level(remediation)
+        if level <= ACTIONABLE_MAX_LEVEL:
+            command = substitute_placeholders(
+                remediation.get("command", "") or "", finding.context
+            )
+            if command:
+                commands.append(f"{tier_label(level)} {command}")
+        else:
+            commands.append(
+                f"{tier_label(level)} Manual guidance only — no command is run automatically."
+            )
 
-    commands.append(f"knownstate investigate {finding.finding_id}")
+    commands.append(investigate_command(finding))
     return commands
 
 
@@ -744,6 +786,216 @@ def get_remediation(argv: List[str]) -> int:
     return 0
 
 
+def parse_context_arguments(context_args: List[str]) -> Dict[str, str]:
+    context: Dict[str, str] = {}
+    for arg in context_args:
+        if "=" in arg:
+            key, value = arg.split("=", 1)
+        else:
+            key, value = "UNIT", arg
+        if key.strip():
+            context[key.strip()] = value.strip()
+    return context
+
+
+def resolve_info(argv: List[str]) -> int:
+    """Emit resolved catalog metadata for one finding as key/value lines."""
+
+    catalog_path = DEFAULT_CATALOG_PATH
+    finding_id = ""
+    context_args: List[str] = []
+
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("--catalog", "-c"):
+            if index + 1 >= len(argv):
+                print("ERROR: --catalog requires a path", file=sys.stderr)
+                return 2
+            catalog_path = Path(argv[index + 1])
+            index += 2
+            continue
+        if not finding_id:
+            finding_id = arg
+        else:
+            context_args.append(arg)
+        index += 1
+
+    if not finding_id:
+        print(
+            "Usage: findings_engine.py resolve-info FINDING_ID "
+            "[KEY=VALUE ...] [--catalog PATH]",
+            file=sys.stderr,
+        )
+        return 2
+
+    if not catalog_path.is_file():
+        print(f"[FAIL] Diagnostic catalog not found: {catalog_path}", file=sys.stderr)
+        return 1
+
+    entry = load_catalog(catalog_path).get(finding_id)
+    if not entry:
+        print(f"[FAIL] Unknown Finding ID: {finding_id}", file=sys.stderr)
+        return 1
+
+    context = parse_context_arguments(context_args)
+    remediation = entry.get("remediation") or {}
+    level = remediation_level(remediation) if remediation else None
+
+    fields = [
+        ("finding_id", finding_id),
+        ("title", substitute_placeholders(entry.get("title", ""), context)),
+        (
+            "plain_english",
+            substitute_placeholders(entry.get("plain_english") or "", context),
+        ),
+        ("level", str(level) if level is not None else ""),
+        (
+            "description",
+            substitute_placeholders(remediation.get("description") or "", context),
+        ),
+        (
+            "requires_confirm",
+            "true" if remediation.get("requires_confirm") else "false",
+        ),
+        ("dry_run", substitute_placeholders(remediation.get("dry_run") or "", context)),
+        ("command", substitute_placeholders(remediation.get("command") or "", context)),
+        (
+            "guidance",
+            substitute_placeholders(remediation.get("guidance") or "", context),
+        ),
+        ("verify", substitute_placeholders(remediation.get("verify") or "", context)),
+    ]
+
+    for key, value in fields:
+        print(f"{key}\t{value}")
+
+    return 0
+
+
+def resolve_list(argv: List[str]) -> int:
+    """List active findings and resolve commands from an overview report."""
+
+    catalog_path = DEFAULT_CATALOG_PATH
+    report_path = ""
+
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("--catalog", "-c"):
+            if index + 1 >= len(argv):
+                print("ERROR: --catalog requires a path", file=sys.stderr)
+                return 2
+            catalog_path = Path(argv[index + 1])
+            index += 2
+            continue
+        if report_path:
+            print(
+                "Usage: findings_engine.py resolve-list REPORT_FILE [--catalog PATH]",
+                file=sys.stderr,
+            )
+            return 2
+        report_path = arg
+        index += 1
+
+    if not report_path:
+        print(
+            "Usage: findings_engine.py resolve-list REPORT_FILE [--catalog PATH]",
+            file=sys.stderr,
+        )
+        return 2
+
+    path = Path(report_path)
+    if not path.is_file():
+        print(f"[FAIL] Overview report not found: {report_path}", file=sys.stderr)
+        return 1
+
+    catalog = load_catalog(catalog_path) if catalog_path.is_file() else {}
+    text = path.read_text(encoding="utf-8", errors="replace")
+
+    active_pattern = re.compile(
+        r"\[(NOTICE|WARN|CRITICAL)\]\s+(KNOWNSTATE_[A-Z0-9_]+)"
+    )
+    resolve_pattern = re.compile(
+        r"knownstate\s+resolve\s+(KNOWNSTATE_[A-Z0-9_]+)([^\n]*)"
+    )
+
+    severities: Dict[str, str] = {}
+    order: List[str] = []
+    contexts: Dict[str, List[tuple]] = {}
+
+    def add_context(finding_id: str, args: List[str]) -> None:
+        bucket = contexts.setdefault(finding_id, [])
+        key = tuple(args)
+        if key not in bucket:
+            bucket.append(key)
+
+    def split_args(raw: str) -> List[str]:
+        try:
+            tokens = shlex.split(raw)
+        except ValueError:
+            tokens = raw.split()
+        return [token for token in tokens if "=" in token]
+
+    for line in text.splitlines():
+        for match in active_pattern.finditer(line):
+            severity, finding_id = match.group(1), match.group(2)
+            if finding_id not in severities:
+                order.append(finding_id)
+                severities[finding_id] = severity
+            elif SEVERITY_ORDER.get(severity, 0) > SEVERITY_ORDER.get(
+                severities[finding_id], 0
+            ):
+                severities[finding_id] = severity
+
+        for match in resolve_pattern.finditer(line):
+            add_context(match.group(1), split_args(match.group(2)))
+
+    for finding_id, buckets in contexts.items():
+        if finding_id in severities:
+            continue
+        default = catalog.get(finding_id, {}).get("default_severity")
+        if default in ("NOTICE", "WARN", "CRITICAL"):
+            order.append(finding_id)
+            severities[finding_id] = default
+
+    entries: List[tuple] = []
+    for finding_id in order:
+        severity = severities.get(finding_id)
+        if severity not in ("NOTICE", "WARN", "CRITICAL"):
+            continue
+        for args in contexts.get(finding_id) or [()]:
+            entries.append((finding_id, severity, args))
+
+    entries.sort(
+        key=lambda item: (
+            -SEVERITY_ORDER.get(item[1], 0),
+            item[0],
+            tuple(item[2]),
+        )
+    )
+
+    if not entries:
+        print("No active NOTICE/WARN/CRITICAL findings in the latest overview report.")
+        return 0
+
+    for finding_id, severity, args in entries:
+        entry = catalog.get(finding_id, {})
+        remediation = entry.get("remediation")
+        level = remediation_level(remediation) if remediation else None
+        label = tier_label(level) if level is not None else "[Manual review]"
+        context = parse_context_arguments(list(args))
+        title = substitute_placeholders(entry.get("title", ""), context)
+        command = shlex.join(["knownstate", "resolve", finding_id, *args])
+        header = f"[{severity}] {label} {finding_id}"
+        if title:
+            header += f" — {title}"
+        print(header)
+        print(f"    {command}")
+
+    return 0
+
+
 def validate_catalog(catalog_path: Path) -> int:
     if not catalog_path.is_file():
         print(f"ERROR: Catalog not found at {catalog_path}", file=sys.stderr)
@@ -926,7 +1178,7 @@ def json_finding_payload(finding: Finding, catalog: Dict[str, dict]) -> dict:
         "actionable": is_actionable(finding, catalog),
         "remediation_level": level,
         "remediation_command": command,
-        "investigate_command": f"knownstate investigate {finding.finding_id}",
+        "investigate_command": investigate_command(finding),
     }
 
 
@@ -1002,7 +1254,8 @@ def main() -> int:
         print(
             "Usage: findings_engine.py (render-module | render-overview | "
             "render-digest | render-json | render-investigate | "
-            "get-remediation | validate-catalog) ...",
+            "get-remediation | resolve-info | resolve-list | "
+            "validate-catalog) ...",
             file=sys.stderr,
         )
         return 2
@@ -1092,6 +1345,12 @@ def main() -> int:
 
     if command == "get-remediation":
         return get_remediation(cli_args)
+
+    if command == "resolve-info":
+        return resolve_info(cli_args)
+
+    if command == "resolve-list":
+        return resolve_list(cli_args)
 
     if command == "list-finding-ids":
         cat_path = Path(cli_args.pop(0)) if cli_args else DEFAULT_CATALOG_PATH

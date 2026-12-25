@@ -38,10 +38,18 @@ $ knownstate --version
 ## Report or log (sanitized)
 
 <!--
-Paste or attach the saved report from `reports/` and the relevant lines from
-`logs/knownstate.log`.
+Create a support bundle, inspect it, and attach it here:
 
-Sanitize first. Remove or replace:
+    knownstate bundle
+    tar -xzf reports/knownstate_bundle_*.tar.gz -O MANIFEST.txt
+
+The bundle is read-only and replaces usernames, home paths, hostnames,
+non-loopback IP addresses, MAC addresses, and UUIDs with stable tokens. Read
+MANIFEST.txt and every file before attaching the archive to a public issue.
+You can also pass --output PATH to choose a different file name.
+
+If you paste output by hand instead, paste the saved report from `reports/`
+and the relevant lines from `logs/knownstate.log`, and remove or replace:
 - usernames and home directory paths
 - hostnames and IP addresses
 - mount UUIDs and disk serial numbers

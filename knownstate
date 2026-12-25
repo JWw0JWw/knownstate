@@ -78,6 +78,8 @@ Available commands:
     trends        Compare current system metrics against saved baseline
     changes       Compare installed packages, services, and cron against baseline
     investigate   Run targeted multi-stage diagnostics by topic or Finding ID
+    resolve       Guided resolution for active findings with safety-tier gates
+    bundle        Create a redacted, reviewable support bundle
 
 Examples:
 
@@ -111,6 +113,9 @@ Examples:
     knownstate trends
     knownstate changes
     knownstate investigate
+    knownstate resolve
+    knownstate resolve KNOWNSTATE_SERVICE_FAILURE UNIT=apport-autoreport.service
+    knownstate bundle
 
 Report output:
     Every report-writing command saves its full report under reports/.
@@ -247,6 +252,14 @@ case "${1:-help}" in
     
     investigate)
         bash "$KNOWNSTATE_ROOT/modules/investigate/investigate.sh" "${@:2}"
+        ;;
+
+    resolve)
+        bash "$KNOWNSTATE_ROOT/modules/resolve/resolve.sh" "${@:2}"
+        ;;
+
+    bundle)
+        bash "$KNOWNSTATE_ROOT/modules/bundle/bundle.sh" "${@:2}"
         ;;
 
     backup)

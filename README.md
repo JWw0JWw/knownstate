@@ -145,6 +145,9 @@ knownstate diagnostics
 knownstate maintenance
 knownstate maintenance audit
 knownstate investigate services
+knownstate resolve                # guided list of active findings from the latest overview
+knownstate resolve KNOWNSTATE_SERVICE_FAILURE UNIT=foo.service SCOPE_FLAG=--user
+knownstate bundle                 # sanitized support archive in reports/
 knownstate duplicates
 ```
 
@@ -202,6 +205,55 @@ The last block prints `Ready`, `Optional missing`, and `Action needed` counts. I
 exits `0` when the core runtime is usable, `1` when Python 3, catalog validation,
 or a runtime directory fails, and `2` for invalid usage. No check modifies system
 state or prompts for `sudo`.
+
+## Guided resolution
+
+`knownstate resolve` lists the active `NOTICE`/`WARN`/`CRITICAL` findings from
+the latest `overview` report, with the safety tier and exact command for each
+finding (including recorded context such as `UNIT=foo.service SCOPE_FLAG=--user`):
+
+```bash
+knownstate resolve
+knownstate resolve KNOWNSTATE_SERVICE_FAILURE UNIT=foo.service SCOPE_FLAG=--user
+```
+
+With a Finding ID, it shows the title, `In Plain English` summary, and safety
+level, then enforces the 4-tier boundary:
+
+- **Level 1 and Level 2:** run the catalog dry-run preview, ask
+  `Run this Level <N> action now? [y/N]: `, run the catalog command only after
+  `y`, and immediately run the verify command. `n`, empty input, or a
+  non-interactive stdin leaves the system unchanged and exits `0`.
+- **Level 3:** run the read-only preview and print the exact repair and verify
+  commands with `[Level 3 — Manual Confirmation Required]`. Nothing is
+  auto-executed.
+- **Level 4:** print `[Level 4 — Manual Intervention Only]` and the catalog
+  guidance, then exit `0` without executing anything.
+
+An unknown Finding ID exits `1`; invalid usage exits `2`.
+
+## Support bundles
+
+Attach a sanitized bundle to a GitHub issue or discussion:
+
+```bash
+knownstate bundle
+knownstate bundle --output ~/knownstate-support.tar.gz
+```
+
+The read-only command collects `knownstate --version`, `knownstate doctor`,
+`knownstate timer status`, `knownstate overview --json` plus the full saved
+report, and only whitelisted settings from `config/settings.conf` and
+`config/local.conf` (never raw shell lines or unknown keys). Personal and host
+identifiers are replaced with deterministic tokens in every file: `$USER` →
+`<USER>`, `$HOME` → `<HOME>`, hostname/FQDN → `<HOST>`, non-loopback IPv4/IPv6
+→ `<IP_N>`, MAC addresses → `<MAC_N>`, and `/dev/disk/by-uuid/*` or UUIDs →
+`<UUID_N>`. Loopback addresses stay readable.
+
+The archive is written to `reports/knownstate_bundle_<YYYYmmdd_HHMMSS>.tar.gz`
+(or `--output PATH`, which refuses to overwrite an existing file). It contains
+`MANIFEST.txt` listing every file and redaction rule so you can inspect it
+before sharing. The command never prompts for `sudo`.
 
 ## What's new and updating
 
@@ -269,9 +321,15 @@ CONCERNS (1)
 Full detail: knownstate overview --full   (report keeps every item)
 ```
 
-The digest prints one two-line block per `NOTICE`/`WARN`/`CRITICAL` concern, with
-the exact `investigate` command for that finding ID. `PASS` and `INFO` results
-only appear in the counts and the module roll-up.
+The digest prints one block per `NOTICE`/`WARN`/`CRITICAL` concern, with the
+exact `investigate` command for that finding ID. The command keeps any recorded
+context arguments (for example
+`knownstate investigate KNOWNSTATE_SERVICE_FAILURE UNIT=foo.service SCOPE_FLAG=--user`).
+Actionable remediation hints carry their safety tier: `[Level 1]`,
+`[Level 2 — preview & confirm]`, or `[Level 3 — review & manual confirm]`.
+Level 4 findings are marked `[Level 4 — manual guidance only]` and never show
+an automatic command. `PASS` and `INFO` results only appear in the counts and
+the module roll-up.
 
 ### `knownstate investigate KNOWNSTATE_APT_CACHE_LARGE` (Catalog Drill-Down & Safety Tier)
 
@@ -375,6 +433,10 @@ remediation entry.
 - **Level 4 — Manual intervention only:** thermal/SMART alerts, exposed ports,
   security drift, world-writable sensitive paths, filesystem corruption, kernel
   panics/OOMs, unexpected UID 0. Print guidance only.
+
+`knownstate resolve <FINDING_ID> [KEY=VALUE ...]` enforces these tiers
+interactively: Levels 1–2 preview, ask `[y/N]`, execute, and verify; Level 3
+previews and prints repair + verify commands only; Level 4 prints guidance only.
 
 Filesystem repair (`fsck`) is never run automatically on mounted filesystems.
 
@@ -489,6 +551,9 @@ point.
 - Audits do not install packages, change firewall rules, edit system files, or
   kill processes.
 - Remediation is limited to the four tiers above and always previews/confirms.
+  `knownstate resolve` never auto-runs Level 3 or Level 4 actions.
+- `knownstate bundle` redacts identifiers before writing an archive and never
+  prompts for `sudo` or changes configuration files.
 - Reports, snapshots, logs, and backups are runtime artifacts and are gitignored.
 - There is no telemetry and no background network service.
 - No root credentials are stored or requested for routine checks.
@@ -497,6 +562,7 @@ point.
 
 ```bash
 python3 lib/findings_engine.py validate-catalog config/diagnostic_catalog.json
+python3 tests/test_engines.py
 ./knownstate selftest
 bash tests/test_structure.sh
 bash scripts/sync_txt_mirror.sh
