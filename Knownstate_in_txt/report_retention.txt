@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Report Retention Engine
 # File: lib/report_retention.py
-# Version: 0.8.1
+# Version: 0.9.0
 # Selects and prunes timestamped reports by age and per-type
 # count. Paired .txt/.csv files are always handled together.
 # ============================================================

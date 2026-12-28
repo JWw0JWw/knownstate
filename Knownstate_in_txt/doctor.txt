@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Doctor (Environment & Readiness Check)
 # File: modules/doctor/doctor.sh
-# Version: 0.8.1
+# Version: 0.9.0
 # Read-only readiness check for a new or troubleshooting setup.
 # Never changes system state, never prompts for sudo, and never
 # writes a report; it inspects the host and prints fix hints.
@@ -457,7 +457,7 @@ print_summary() {
 run_doctor() {
     banner
     printf '  KNOWNSTATE DOCTOR - environment & readiness check\n'
-    info "Toolkit      : Knownstate 0.8.1"
+    info "Toolkit      : Knownstate 0.9.0"
 
     check_runtime
     check_integration

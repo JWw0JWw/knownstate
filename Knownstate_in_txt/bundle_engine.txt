@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Support Bundle Redaction Engine
 # File: lib/bundle_engine.py
-# Version: 0.8.1
+# Version: 0.9.0
 # Deterministic redaction of personal and host identifiers plus
 # whitelisted configuration extraction. Standard library only.
 # Tokens: <USER>, <HOME>, <HOST>, <IP_N>, <MAC_N>, <UUID_N>.

@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Release Notes & Opt-In Release Check
 # File: modules/whats_new/whats_new.sh
-# Version: 0.8.1
+# Version: 0.9.0
 # Offline release notes by default; --check contacts GitHub once.
 # ============================================================
 
@@ -16,7 +16,7 @@ KNOWNSTATE_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 source "$KNOWNSTATE_ROOT/lib/common.sh"
 
 CHANGELOG_FILE="$KNOWNSTATE_ROOT/CHANGELOG.md"
-KNOWNSTATE_VERSION="${KNOWNSTATE_VERSION:-0.8.1}"
+KNOWNSTATE_VERSION="${KNOWNSTATE_VERSION:-0.9.0}"
 WHATS_NEW_DEFAULT_URL="https://api.github.com/repos/JWw0JWw/knownstate/releases/latest"
 
 show_help() {

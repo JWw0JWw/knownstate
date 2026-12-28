@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Sanitized Support Bundle
 # File: modules/bundle/bundle.sh
-# Version: 0.8.1
+# Version: 0.9.0
 # Collects read-only diagnostics, redacts personal identifiers,
 # and writes a reviewable support archive. Never prompts for sudo.
 # ============================================================

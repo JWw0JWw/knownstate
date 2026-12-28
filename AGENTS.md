@@ -1,7 +1,7 @@
 # AGENTS.md — Knownstate (`knownstate`) Engineering Guide
 
 - **Tech Stack:** Bash (`#!/usr/bin/env bash`) and Python 3 (standard library only — zero external `pip` or `.venv` dependencies)
-- **Project Stage:** **Live Public Release** — `Knownstate v0.8.1` is the current public release on GitHub at `JWw0JWw/knownstate`, and `main` is protected. Later work is post-release refinement on feature branches.
+- **Project Stage:** **Live Public Release** — `Knownstate v0.8.1` is the current public release on GitHub at `JWw0JWw/knownstate`, and `main` is protected. `Knownstate v0.9.0` is staged for release and is not yet tagged on GitHub; later work is post-release refinement on feature branches.
 
 ---
 
@@ -24,9 +24,9 @@
 ---
 
 ## 1. Project Identity, Core Philosophy & Release Goals
-`Knownstate` (`knownstate`, currently **v0.8.1**) is a lightweight, transparent Linux system-health monitoring, diagnostic, and controlled-remediation toolkit targeting Ubuntu/Debian-based systems.
+`Knownstate` (`knownstate`, version **0.9.0**, staged; `v0.8.1` remains the current public release until the `v0.9.0` tag is published) is a lightweight, transparent Linux system-health monitoring, diagnostic, and controlled-remediation toolkit targeting Ubuntu/Debian-based systems.
 
-The toolkit has completed its core feature roadmap (Phases 1–9), including all 11 report modules (`health`, `boot`, `network`, `storage`, `hardware`, `security`, `packages`, `diagnostics`, `maintenance`, `investigate`, `overview`) with compact terminal digests and toggleable `systemd` user report schedules (`knownstate timer ...`). **`Knownstate v0.8.1` is the current public release on GitHub at `JWw0JWw/knownstate`**, with branch protection on `main`, so every later change is a change to a published project: it must pass the Section 7 release gates, stay portable, and be documented for public users. `v0.8.1` is tagged and released. Every change made to this repository must uphold four core principles:
+The toolkit has completed its core feature roadmap (Phases 1–9), including all 11 report modules (`health`, `boot`, `network`, `storage`, `hardware`, `security`, `packages`, `diagnostics`, `maintenance`, `investigate`, `overview`) with compact terminal digests and toggleable `systemd` user report schedules (`knownstate timer ...`). **`Knownstate v0.8.1` is the current public release on GitHub at `JWw0JWw/knownstate`**, with branch protection on `main`, so every later change is a change to a published project: it must pass the Section 7 release gates, stay portable, and be documented for public users. `v0.8.1` is tagged and released. `Knownstate v0.9.0` is staged for release and is not yet tagged. Every change made to this repository must uphold four core principles:
 
 1. **Read-Only Audits by Default:** Audit modules (`health`, `boot`, `network`, `storage`, `hardware`, `security`, `packages`, `maintenance` audit, `diagnostics`, `investigate`, `trends`, `changes`, `overview`) must **never** modify system state, alter permissions, or require interactive `sudo` prompts during routine inspection.
 2. **Diagnostic-First Reporting:** A warning is a detection, not an automatic diagnosis. Every non-`PASS` finding must map to a stable `KNOWNSTATE_*` Finding ID in `config/diagnostic_catalog.json` so `knownstate` can dynamically generate exact, context-aware investigation commands and compact terminal digests.
@@ -66,21 +66,21 @@ Knownstate/
 │   ├── common.sh                     # Shared logging, output helpers, report capture & Bash findings API
 │   ├── findings_engine.py            # Severity ranking, compact digests, placeholder substitution & catalog validator
 │   ├── baseline_engine.py            # Point-in-time metric snapshots & trend delta engine
-│   ├── drift_engine.py               # Software (DEB/Snap), persistence (systemd/cron) & security drift engine
+│   ├── drift_engine.py               # Software, persistence (systemd/cron/autostart), listener & security drift engine
 │   ├── timer_engine.py               # Report-timer interval validation & systemd user-unit rendering
 │   └── bundle_engine.py              # Deterministic support-bundle redaction & settings whitelist
 ├── modules/
-│   ├── health/health_check.sh        # Disk, inodes, RAM/swap, CPU load, zombies, system/user units, reboot status
+│   ├── health/health_check.sh        # Disk/inodes on all local mounts, RAM/swap, PSI, load, zombies, units, reboot packages
 │   ├── boot/boot_audit.sh            # Boot timing, categorized kernel faults, boot-journal categories & /var/crash
-│   ├── network/network_audit.sh      # Default gateway, DNS resolution, interface RX/TX errors & listening exposure
+│   ├── network/network_audit.sh      # Gateway, bounded DNS, interface errors, listener exposure and drift
 │   ├── storage/
-│   │   ├── storage_audit.sh          # Filesystems, read-only mounts, /etc/fstab verification, large/old files
+│   │   ├── storage_audit.sh          # Filesystems, read-only mounts, fstab, shared HOME scan, large/old files
 │   │   └── duplicate_scan.py         # Size + SHA-256 duplicate scanner (Tier 1–3, TXT + CSV, Level 2 --clean)
 │   ├── hardware/hardware_audit.sh    # Thermal sensors/sysfs, kernel throttling & non-interactive SMART health
-│   ├── security/security_audit.sh    # UID 0, UFW, AppArmor, /tmp perms, security updates, drift & world-writable paths
+│   ├── security/security_audit.sh    # UID 0, UFW, AppArmor, tmp perms, updates, auto-upgrades, backup age, drift
 │   ├── packages/package_audit.sh     # dpkg/APT consistency, held packages, DEB/Snap/Flatpak counts
 │   ├── diagnostics/diagnostics.sh    # Hardware & OS environment inventory
-│   ├── doctor/doctor.sh              # Read-only runtime, shell, config, timer & utility readiness check
+│   ├── doctor/doctor.sh              # Read-only runtime, shell, config validation, timer & utility readiness check
 │   ├── tour/tour.sh                  # Interactive read-only onboarding walkthrough (3 steps, temporary reports)
 │   ├── whats_new/whats_new.sh        # Offline release notes + opt-in GitHub release check
 │   ├── maintenance/
@@ -151,7 +151,7 @@ All audit modules must integrate with `lib/common.sh` and `lib/findings_engine.p
 
 ## 6. Release Milestones & Architectural Standards
 
-The v0.8.1 milestone is a patch and onboarding release that adds the `0.8.1` version bump, `GETTING_STARTED.md`, the read-only `knownstate tour`, `In Plain English` explanations for all non-PASS findings, offline `knownstate whats-new` with opt-in `--check`, the one-time post-update notice, and the help/support footer (all **implemented and released**). It builds on the v0.8.0 report-automation features: toggleable `systemd` user report timers, dual report retention, and toggleable desktop notifications. Every module must keep the same data contract:
+The v0.9.0 milestone (staged; `v0.8.1` remains the current public release until `v0.9.0` is tagged) adds core contract hardening and atomic snapshots, the fast Python engine unit-test suite and `doctor` configuration validation, context-preserving `investigate` hints, guided `knownstate resolve`, sanitized `knownstate bundle` archives, and the scan speedups, all-mount health/PSI checks, network/autostart drift, and backup/auto-upgrade audits described in items 5–7. The v0.8.1 milestone was a patch and onboarding release that adds the `0.8.1` version bump, `GETTING_STARTED.md`, the read-only `knownstate tour`, `In Plain English` explanations for all non-PASS findings, offline `knownstate whats-new` with opt-in `--check`, the one-time post-update notice, and the help/support footer (all **implemented and released**). It builds on the v0.8.0 report-automation features: toggleable `systemd` user report timers, dual report retention, and toggleable desktop notifications. Every module must keep the same data contract:
 
 1. **Automated Report Schedules (`systemd` User Timers) — IMPLEMENTED:**
    - `knownstate timer status|enable <report>|disable <report>|interval <report> <interval|default>|reset <report>|notify <on|off|status>|help` manages unprivileged user units in `~/.config/systemd/user/knownstate-report-<report>.{service,timer}` through `modules/timers/report_timers.sh` and `lib/timer_engine.py`; it never uses root or system-wide unit edits.
@@ -178,6 +178,11 @@ The v0.8.1 milestone is a patch and onboarding release that adds the `0.8.1` ver
    - **All-mount capacity & PSI:** `modules/health/health_check.sh` uses `df -P -T` (and `df -P -T -i`) to check every real local mount, skips virtual/pseudo filesystems and read-only squashfs/iso9660 mounts, and honors `MOUNT_IGNORE_PATTERNS` (default `/snap/*`). Root keeps the existing root IDs; non-root mounts emit `KNOWNSTATE_DISK_MOUNT_WARN`/`_CRITICAL` and `KNOWNSTATE_INODE_MOUNT_WARN`/`_CRITICAL` with a `MOUNT=<path>` context, and healthy runs emit `KNOWNSTATE_DISK_MOUNTS_OK`/`KNOWNSTATE_INODE_MOUNTS_OK`. `/proc/pressure/{cpu,memory,io}` `avg10`/`avg60` values are compared against `PSI_CPU_WARN_*`, `PSI_MEMORY_WARN_*`, and `PSI_IO_WARN_*` (`KNOWNSTATE_PSI_PRESSURE`, `KNOWNSTATE_PSI_OK`, and `INFO` `KNOWNSTATE_PSI_UNAVAILABLE` when PSI is not present). The reboot notice includes deduplicated package names from `/var/run/reboot-required.pkgs` when readable. Test hooks: `KNOWNSTATE_PROC_PRESSURE_DIR`, `KNOWNSTATE_REBOOT_REQUIRED_FILE`, `KNOWNSTATE_REBOOT_PKGS_FILE`, and `KNOWNSTATE_SHARED_FINDINGS_FILE`.
    - **Drift & security:** `lib/drift_engine.py` records externally bound TCP/UDP listeners (`0.0.0.0`, `::`, or non-loopback) in `snapshots/network_baseline.json` and reports new ones with `KNOWNSTATE_NET_NEW_LISTENER` (`NOTICE`), initialized with `KNOWNSTATE_NET_LISTENERS_BASELINE` on first run; `modules/network/network_audit.sh` pipes `ss -tulnp` into `drift_engine.py network-drift --stdin`. Software drift also collects `~/.config/autostart/*.desktop` (content hashes) and user timers (`~/.config/systemd/user/*.timer` plus `systemctl --user list-timers --all --no-legend --plain`), labeling Autostart Added/Updated/Removed and User Timers Added/Removed. `modules/security/security_audit.sh` reads `/etc/apt/apt.conf.d/20auto-upgrades` without edits (`KNOWNSTATE_SECURITY_AUTO_UPGRADES_OK` PASS vs `KNOWNSTATE_SECURITY_AUTO_UPGRADES_DISABLED` NOTICE) and checks the newest archive in `BACKUP_EXPECT_DIR` against `BACKUP_MAX_AGE_DAYS` (`KNOWNSTATE_SECURITY_BACKUP_FRESH` PASS, `_STALE`/`_MISSING` NOTICE, `_NOT_CONFIGURED` INFO; test hook `KNOWNSTATE_AUTO_UPGRADES_FILE`).
    - All 18 new catalog findings are registered with `plain_english` explanations (`config/diagnostic_catalog.json`, 123 total), `MOUNT` is an allowed placeholder, and `config/settings.conf`, `lib/bundle_engine.py`, and `modules/doctor/doctor.sh` include the new keys.
+7. **Core Hygiene, Engine Unit Tests & Doctor Config Validation (v0.9.0 Milestones 1–2) — IMPLEMENTED (staged):**
+   - Shared report helpers in `lib/common.sh` (`knownstate_parse_report_args`, `knownstate_finish_report_module`) remove duplicate flag parsing and footers; source-time directory creation is gone, `log_write` creates the log directory on demand, and `knownstate --version`/`--help` create no runtime directories.
+   - Snapshots (`baseline_history.json`, `software_baseline.json`, `security_baseline.json`) honor `KNOWNSTATE_SNAPSHOT_DIR` and write atomically via a temp file plus `os.replace`. `overview.sh` records `KNOWNSTATE_OVERVIEW_MODULE_FAILED` when a sub-module fails, `storage_audit.sh` decodes fstab octal escapes, `report_retention.py` strips inline comments, and completion drops duplicates and unsupported options.
+   - `tests/test_engines.py` runs 33 standard-library unit tests over `findings_engine`, `report_retention`, `notify_engine`, `timer_engine`, `baseline_engine`, and `drift_engine`; it runs in `tests/test_structure.sh` and CI, including the relocated non-Git export. `tests/test_structure.sh` also runs every report writer with `--json` and parses the documents.
+   - `knownstate doctor` validates the active threshold, retention, and timer values read-only and names each offending key (details in item 4).
 
 ---
 
@@ -192,6 +197,6 @@ Before considering any task complete, agents **must** run and pass all five rele
 
 Supporting rules:
 - The fast Python engine suite (`python3 tests/test_engines.py`, stdlib `unittest`, under 2 seconds) must stay green and runs from `tests/test_structure.sh` and CI, including inside the relocated non-Git archive export.
-- Whenever new files, commands, settings, or maintenance actions are added, update `tests/test_structure.sh` and `modules/selftest/selftest.sh` to cover them, including dual retention (selftest section 20), notifications (section 21), public-release portability/ergonomics (section 22), configuration validation (section 29), resolve/bundle behavior (sections 30–31), and speed/all-mount/PSI/drift/security coverage (section 32).
+- Whenever new files, commands, settings, or maintenance actions are added, update `tests/test_structure.sh` and `modules/selftest/selftest.sh` to cover them, including dual retention (selftest section 20), notifications (section 21), public-release portability/ergonomics (section 22), onboarding and release docs (section 26), user-unit scope fix (section 27), core hygiene (section 28), configuration validation (section 29), resolve/bundle behavior (sections 30–31), and speed/all-mount/PSI/drift/security coverage (section 32).
 - Update `PROGRESS.md` at every checkpoint (Workflow Rule 5) so the next session knows what changed, what is blocked, and the exact next step.
 - CI (`.github/workflows/ci.yml`) mirrors these gates on every push and pull request, including both suites inside a relocated non-Git `git archive` export. CI is a backstop for the branches that reach GitHub, never a substitute for running the gates locally before the pull request.

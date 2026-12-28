@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Unified Findings & Diagnostic Engine
 # File: lib/findings_engine.py
-# Version: 0.8.1
+# Version: 0.9.0
 # ============================================================
 
 import json
@@ -1149,7 +1149,7 @@ def validate_catalog(catalog_path: Path) -> int:
     return 0
 
 
-TOOL_VERSION = "0.8.1"
+TOOL_VERSION = "0.9.0"
 JSON_SCHEMA_VERSION = "1.0"
 
 

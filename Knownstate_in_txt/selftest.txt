@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Toolkit Self-Test & Integrity Verification
 # File: modules/selftest/selftest.sh
-# Version: 0.8.1
+# Version: 0.9.0
 # Verifies syntax, catalog integrity, and findings engine logic
 # ============================================================
 
@@ -2394,7 +2394,7 @@ test_public_release_portability() {
 
     ln -s "$KNOWNSTATE_ROOT/knownstate" "$sandbox/bin/knownstate"
     output=$(cd /tmp && HOME="$home" bash "$sandbox/bin/knownstate" --version 2>&1)
-    if [[ "$output" == "Knownstate version 0.8.1" ]]; then
+    if [[ "$output" == "Knownstate version 0.9.0" ]]; then
         record_pass "symlinked CLI resolves the real checkout from any directory"
     else
         record_fail "symlinked CLI did not resolve the real checkout: $output"
@@ -2518,7 +2518,7 @@ PY
         bash "$KNOWNSTATE_ROOT/scripts/install.sh" >/dev/null 2>&1 || status=$?
     completion=0
     version=$(HOME="$home" "$home/.local/bin/knownstate" --version 2>/dev/null || true)
-    [[ "$version" == "Knownstate version 0.8.1" ]] || completion=1
+    [[ "$version" == "Knownstate version 0.9.0" ]] || completion=1
     [[ -L "$home/.local/bin/knownstate" ]] || completion=1
     [[ -L "$home/.local/bin/sysmaint" ]] || completion=1
     [[ "$(readlink -- "$home/.local/bin/sysmaint")" == "$KNOWNSTATE_ROOT/knownstate" ]] || completion=1
@@ -2563,7 +2563,7 @@ PY
     # extracted files, and must never publish the host override file.
     # Name the extract the way GitHub actually names its release tarballs, to
     # prove the tree header does not depend on the checkout directory name.
-    local archive="$sandbox/Knownstate-0.8.1"
+    local archive="$sandbox/Knownstate-0.9.0"
     mkdir -p "$archive"
     # Only .git and live runtime state are stripped: the host override must be
     # filtered by the helper itself, otherwise this assertion proves nothing.
@@ -2717,7 +2717,7 @@ warn = next(f for f in data["findings"] if f["severity"] == "WARN")
 checks = [
     data["schema_version"] == "1.0",
     data["tool"] == "knownstate",
-    data["version"] == "0.8.1",
+    data["version"] == "0.9.0",
     data["command"] == "knownstate health",
     data["overall_status"] == "REVIEW (Warnings Detected)",
     data["counts"] == {
@@ -2946,7 +2946,7 @@ test_whats_new_and_upgrade_notice() {
 
     current_version=$(bash "$cli" --version 2>/dev/null | awk '{print $3}')
     if [[ -z "$current_version" ]]; then
-        current_version="0.8.1"
+        current_version="0.9.0"
     fi
 
     status=0
@@ -2955,16 +2955,19 @@ test_whats_new_and_upgrade_notice() {
         KNOWNSTATE_WHATS_NEW_MOCK_JSON="$sandbox/missing.json" \
         bash "$cli" whats-new 2>&1) || status=$?
     if (( status == 0 )) \
-        && [[ "$output" == *"## v0.8.1"* ]] \
-        && [[ "$output" == *"Beginner walkthrough"* ]] \
-        && [[ "$output" == *"Interactive onboarding tour"* ]] \
-        && [[ "$output" == *"Plain-English explanations"* ]] \
-        && [[ "$output" == *"What's new command"* ]] \
-        && [[ "$output" == *"One-time upgrade notice"* ]] \
-        && [[ "$output" == *"Help and support footer"* ]] \
-        && [[ "$output" == *"knownstate whats-new"* ]] \
+        && [[ "$output" == *"## v0.9.0"* ]] \
+        && [[ "$output" == *"Contract hardening and atomic snapshots"* ]] \
+        && [[ "$output" == *"Fast engine tests and setup validation"* ]] \
+        && [[ "$output" == *"Context-preserving commands"* ]] \
+        && [[ "$output" == *"Guided resolution"* ]] \
+        && [[ "$output" == *"Sanitized support bundles"* ]] \
+        && [[ "$output" == *"Faster scans"* ]] \
+        && [[ "$output" == *"All-mount health, pressure, and reboot details"* ]] \
+        && [[ "$output" == *"Network and startup drift"* ]] \
+        && [[ "$output" == *"Backup and update checks"* ]] \
+        && [[ "$output" == *"Update an existing checkout"* ]] \
         && [[ "$output" == *"&& git pull"* ]] \
-        && [[ "$output" != *"## v0.8.0"* ]] \
+        && [[ "$output" != *"## v0.8.1"* ]] \
         && [[ "$output" != *"Updated to Knownstate"* ]] \
         && [[ -f "$state_file" ]] \
         && [[ "$(cat "$state_file")" == "$current_version" ]]; then
@@ -2979,7 +2982,14 @@ test_whats_new_and_upgrade_notice() {
         KNOWNSTATE_WHATS_NEW_MOCK_JSON="$sandbox/missing.json" \
         bash "$cli" whats-new --all 2>&1) || all_status=$?
     if (( all_status == 0 )) \
+        && [[ "$output" == *"## v0.9.0"* ]] \
         && [[ "$output" == *"## v0.8.1"* ]] \
+        && [[ "$output" == *"Beginner walkthrough"* ]] \
+        && [[ "$output" == *"Interactive onboarding tour"* ]] \
+        && [[ "$output" == *"Plain-English explanations"* ]] \
+        && [[ "$output" == *"What's new command"* ]] \
+        && [[ "$output" == *"One-time upgrade notice"* ]] \
+        && [[ "$output" == *"Help and support footer"* ]] \
         && [[ "$output" == *"## v0.8.0"* ]] \
         && [[ "$output" == *"## v0.7.0"* ]]; then
         record_pass "whats-new --all prints the full changelog offline"
@@ -3493,7 +3503,7 @@ PY
         KNOWNSTATE_SNAPSHOT_DIR="$sandbox/version-snapshots" \
         KNOWNSTATE_LAST_SEEN_FILE="$sandbox/version-last-seen" \
         bash "$KNOWNSTATE_ROOT/knownstate" --version 2>&1) || status=$?
-    if (( status == 0 )) && [[ "$output" == "Knownstate version 0.8.1" ]] \
+    if (( status == 0 )) && [[ "$output" == "Knownstate version 0.9.0" ]] \
         && [[ ! -e "$no_logs" ]] \
         && [[ ! -e "$sandbox/version-snapshots" ]] \
         && [[ ! -e "$sandbox/version-last-seen" ]] \

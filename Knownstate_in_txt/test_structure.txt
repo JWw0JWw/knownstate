@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Structural Test Suite
 # File: tests/test_structure.sh
-# Version: 0.8.1
+# Version: 0.9.0
 # ============================================================
 
 set -o nounset
@@ -91,7 +91,7 @@ check_action() {
     fi
 }
 
-printf '\nKNOWNSTATE STRUCTURAL TESTS v0.8.1\n'
+printf '\nKNOWNSTATE STRUCTURAL TESTS v0.9.0\n'
 printf '%s\n' "============================================================"
 
 # Required files.
@@ -175,10 +175,10 @@ fi
 # Version output must match the current release.
 version_output=$(bash "$ROOT/knownstate" --version 2>/dev/null || true)
 
-if [[ "$version_output" == "Knownstate version 0.8.1" ]]; then
-    pass "knownstate --version reports 0.8.1"
+if [[ "$version_output" == "Knownstate version 0.9.0" ]]; then
+    pass "knownstate --version reports 0.9.0"
 else
-    fail "knownstate --version does not report 0.8.1"
+    fail "knownstate --version does not report 0.9.0"
 fi
 
 # Maintenance action registration.
@@ -725,7 +725,7 @@ fi
 archive_sandbox=$(mktemp -d "/tmp/knownstate_archive.XXXXXX")
 # Name the extract the way GitHub actually names its release tarballs, to prove
 # the tree header does not depend on the checkout directory name.
-archive_repo="$archive_sandbox/Knownstate-0.8.1"
+archive_repo="$archive_sandbox/Knownstate-0.9.0"
 mkdir -p "$archive_repo"
 # Only .git and live runtime state are stripped: the host override must be
 # filtered by the helper itself, otherwise the local.txt assertion proves
@@ -753,7 +753,7 @@ rm -rf -- "$archive_sandbox"
 # for that repository: `git ls-files` there is empty and would prune every
 # mirror while reporting success.
 nested_sandbox=$(mktemp -d "/tmp/knownstate_nested.XXXXXX")
-nested_root="$nested_sandbox/parent/knownstate-0.8.1"
+nested_root="$nested_sandbox/parent/knownstate-0.9.0"
 mkdir -p "$nested_root"
 git -C "$nested_sandbox/parent" init -q . 2>/dev/null
 if tar -C "$ROOT" --exclude=.git \
@@ -907,10 +907,10 @@ check_file "$ROOT/modules/timers/report_timers.sh"
 check_syntax "$ROOT/modules/timers/report_timers.sh"
 check_py_syntax "$ROOT/lib/timer_engine.py"
 
-if grep -q "Version: 0.8.1" "$ROOT/lib/timer_engine.py" \
-    && grep -q "Version: 0.8.1" "$ROOT/modules/timers/report_timers.sh" \
+if grep -q "Version: 0.9.0" "$ROOT/lib/timer_engine.py" \
+    && grep -q "Version: 0.9.0" "$ROOT/modules/timers/report_timers.sh" \
     && grep -q '^set -o pipefail$' "$ROOT/modules/timers/report_timers.sh"; then
-    pass "Timer files carry v0.8.1 headers and pipefail"
+    pass "Timer files carry v0.9.0 headers and pipefail"
 else
     fail "Timer files are missing version headers or pipefail"
 fi
@@ -1043,9 +1043,11 @@ rm -rf -- "$whats_tmp"
 if (( whats_help_status == 0 )) && (( whats_bad_status == 2 )) \
     && (( whats_default_status == 0 )) && (( whats_all_status == 0 )) \
     && (( whats_check_status == 0 )) \
-    && [[ "$whats_default_out" == *"## v0.8.1"* ]] \
+    && [[ "$whats_default_out" == *"## v0.9.0"* ]] \
     && [[ "$whats_default_out" == *"&& git pull"* ]] \
-    && [[ "$whats_default_out" != *"## v0.8.0"* ]] \
+    && [[ "$whats_default_out" != *"## v0.8.1"* ]] \
+    && [[ "$whats_all_out" == *"## v0.9.0"* ]] \
+    && [[ "$whats_all_out" == *"## v0.8.1"* ]] \
     && [[ "$whats_all_out" == *"## v0.8.0"* ]] \
     && [[ "$whats_all_out" == *"## v0.7.0"* ]] \
     && [[ "$whats_check_out" == *"A newer release is available: v9.9.9"* ]] \
@@ -1081,28 +1083,41 @@ else
 fi
 
 if grep -qF '`Knownstate v0.8.1` is the current public release' "$ROOT/AGENTS.md" \
+    && grep -qF '`Knownstate v0.9.0` is staged' "$ROOT/AGENTS.md" \
     && ! grep -qF '`v0.8.1` is not yet tagged' "$ROOT/AGENTS.md" \
-    && grep -qF 'The v0.8.1 milestone is a patch and onboarding release' "$ROOT/AGENTS.md" \
+    && grep -qF 'The v0.8.1 milestone was a patch and onboarding release' "$ROOT/AGENTS.md" \
     && grep -qF '`GETTING_STARTED.md`' "$ROOT/AGENTS.md" \
     && grep -qF 'knownstate tour' "$ROOT/AGENTS.md" \
     && grep -qF 'In Plain English' "$ROOT/AGENTS.md" \
     && grep -qF 'knownstate whats-new' "$ROOT/AGENTS.md" \
     && grep -qF 'post-update notice' "$ROOT/AGENTS.md" \
     && grep -qF 'help/support footer' "$ROOT/AGENTS.md" \
+    && grep -qF 'Version **0.9.0**' "$ROOT/README.md" \
     && grep -qF 'Current public release: **v0.8.1**' "$ROOT/README.md" \
+    && grep -qF '## v0.9.0 — 2026-12-25' "$ROOT/CHANGELOG.md" \
     && grep -qF '`Knownstate v0.8.1` is the current public release' "$ROOT/CHANGELOG.md" \
     && ! grep -qE '^## v0\.8\.1 .*\(upcoming\)' "$ROOT/CHANGELOG.md" \
+    && grep -qF '**Current Version:** `0.9.0`' "$ROOT/PROGRESS.md" \
     && grep -qF '`Knownstate v0.8.1` is the current public release' "$ROOT/PROGRESS.md" \
     && ! grep -qF 'is not yet tagged or published' "$ROOT/PROGRESS.md" \
+    && grep -qF -- '- **Contract hardening and atomic snapshots:**' "$ROOT/CHANGELOG.md" \
+    && grep -qF -- '- **Fast engine tests and setup validation:**' "$ROOT/CHANGELOG.md" \
+    && grep -qF -- '- **Context-preserving commands:**' "$ROOT/CHANGELOG.md" \
+    && grep -qF -- '- **Guided resolution:**' "$ROOT/CHANGELOG.md" \
+    && grep -qF -- '- **Sanitized support bundles:**' "$ROOT/CHANGELOG.md" \
+    && grep -qF -- '- **Faster scans:**' "$ROOT/CHANGELOG.md" \
+    && grep -qF -- '- **All-mount health, pressure, and reboot details:**' "$ROOT/CHANGELOG.md" \
+    && grep -qF -- '- **Network and startup drift:**' "$ROOT/CHANGELOG.md" \
+    && grep -qF -- '- **Backup and update checks:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **Beginner walkthrough:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **Interactive onboarding tour:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **Plain-English explanations:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- "- **What's new command:**" "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **One-time upgrade notice:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **Help and support footer:**' "$ROOT/CHANGELOG.md"; then
-    pass "Release docs agree that v0.8.1 is the current public release and the full onboarding milestone"
+    pass "Release docs agree that v0.9.0 is staged, v0.8.1 is the current public release, and both changelog milestones are complete"
 else
-    fail "Release docs disagree on the current public release or v0.8.1 onboarding milestone"
+    fail "Release docs disagree on the staged v0.9.0 release, current public release, or changelog milestones"
 fi
 
 check_file "$ROOT/lib/report_retention.py"
@@ -1502,7 +1517,7 @@ public_link_dir=$(mktemp -d)
 ln -s "$ROOT/knownstate" "$public_link_dir/knownstate"
 public_version=$(cd /tmp && HOME="$public_link_dir/home" \
     bash "$public_link_dir/knownstate" --version 2>/dev/null || true)
-if [[ "$public_version" == "Knownstate version 0.8.1" ]]; then
+if [[ "$public_version" == "Knownstate version 0.9.0" ]]; then
     pass "Symlinked CLI resolves the real KNOWNSTATE_ROOT from any directory"
 else
     fail "Symlinked CLI did not resolve the real checkout"
