@@ -7,8 +7,7 @@ gates, see `PROGRESS.md`. You can read these notes offline with
 
 ## v0.9.0 — 2026-12-25
 
-The v0.9.0 release is staged and will be tagged on GitHub after review.
-`Knownstate v0.8.1` is the current public release until v0.9.0 is tagged.
+Knownstate v0.9.0 is the current public release.
 This release hardens the diagnostic contract, speeds up routine audits, and
 adds guided remediation and support workflows.
 
@@ -54,7 +53,7 @@ adds guided remediation and support workflows.
 ## v0.8.1 — 2026-12-18
 
 A patch and onboarding release that makes Knownstate easier to learn and
-easier to keep up to date. `Knownstate v0.8.1` is the current public release.
+easier to keep up to date.
 
 ### New and improved
 

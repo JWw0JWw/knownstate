@@ -7,8 +7,8 @@
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(Bash%20%2B%20Python%203)-success)](#requirements)
 
 Lightweight, read-first Linux health auditing, baseline drift detection, and
-guarded remediation. Version **0.9.0** (staged; not yet tagged on GitHub).
-Current public release: **v0.8.1**.
+guarded remediation. Version **0.9.0**.
+Current public release: **v0.9.0**.
 
 > Renamed from `sysmaint`. The old command name still works as an alias and will be removed at v1.0.
 
@@ -266,8 +266,7 @@ knownstate whats-new --all
 
 `knownstate whats-new` prints the newest section of [`CHANGELOG.md`](CHANGELOG.md)
 plus a one-line update reminder; `--all` prints the full changelog. Both work
-offline. The top section covers `v0.9.0`, which is staged until its GitHub tag
-is published; `v0.8.1` remains the current public release until then. After
+offline. The top section covers the current public release, `v0.9.0`. After
 `git pull` updates an existing checkout, the next normal command prints one
 `[INFO]` reminder to run `knownstate whats-new`. The reminder is skipped for
 `--json`, `--quiet`, `doctor`, `tour`, `selftest`, and help/version output.

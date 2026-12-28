@@ -1082,9 +1082,9 @@ else
     fail "Upgrade notice helper or CLI wiring is missing"
 fi
 
-if grep -qF '`Knownstate v0.8.1` is the current public release' "$ROOT/AGENTS.md" \
-    && grep -qF '`Knownstate v0.9.0` is staged' "$ROOT/AGENTS.md" \
-    && ! grep -qF '`v0.8.1` is not yet tagged' "$ROOT/AGENTS.md" \
+if grep -qF '`Knownstate v0.9.0` is the current public release' "$ROOT/AGENTS.md" \
+    && grep -qF '`JWw0JWw/knownstate`' "$ROOT/AGENTS.md" \
+    && ! grep -qiE 'staged|not yet tagged' "$ROOT/AGENTS.md" \
     && grep -qF 'The v0.8.1 milestone was a patch and onboarding release' "$ROOT/AGENTS.md" \
     && grep -qF '`GETTING_STARTED.md`' "$ROOT/AGENTS.md" \
     && grep -qF 'knownstate tour' "$ROOT/AGENTS.md" \
@@ -1093,13 +1093,20 @@ if grep -qF '`Knownstate v0.8.1` is the current public release' "$ROOT/AGENTS.md
     && grep -qF 'post-update notice' "$ROOT/AGENTS.md" \
     && grep -qF 'help/support footer' "$ROOT/AGENTS.md" \
     && grep -qF 'Version **0.9.0**' "$ROOT/README.md" \
-    && grep -qF 'Current public release: **v0.8.1**' "$ROOT/README.md" \
+    && grep -qF 'Current public release: **v0.9.0**' "$ROOT/README.md" \
+    && ! grep -qF 'Current public release: **v0.8.1**' "$ROOT/README.md" \
+    && ! grep -qiE 'staged|not yet tagged' "$ROOT/README.md" \
     && grep -qF '## v0.9.0 — 2026-12-25' "$ROOT/CHANGELOG.md" \
-    && grep -qF '`Knownstate v0.8.1` is the current public release' "$ROOT/CHANGELOG.md" \
+    && grep -qF 'Knownstate v0.9.0 is the current public release.' "$ROOT/CHANGELOG.md" \
+    && ! grep -qF 'Knownstate v0.8.1` is the current public release' "$ROOT/CHANGELOG.md" \
+    && ! grep -qiE 'staged|not yet tagged' "$ROOT/CHANGELOG.md" \
     && ! grep -qE '^## v0\.8\.1 .*\(upcoming\)' "$ROOT/CHANGELOG.md" \
     && grep -qF '**Current Version:** `0.9.0`' "$ROOT/PROGRESS.md" \
-    && grep -qF '`Knownstate v0.8.1` is the current public release' "$ROOT/PROGRESS.md" \
-    && ! grep -qF 'is not yet tagged or published' "$ROOT/PROGRESS.md" \
+    && grep -qF '**Public Release:** `0.9.0`' "$ROOT/PROGRESS.md" \
+    && grep -qF '`Knownstate v0.9.0` is the current public release at `JWw0JWw/knownstate` (tagged `v0.9.0`)' "$ROOT/PROGRESS.md" \
+    && ! grep -qF 'is not yet tagged' "$ROOT/PROGRESS.md" \
+    && ! sed -n '1,8p' "$ROOT/PROGRESS.md" | grep -qiE 'staged|not yet tagged' \
+    && ! sed -n '/^### Exact Next Step$/,/^---$/p' "$ROOT/PROGRESS.md" | grep -qiE 'staged|not yet tagged' \
     && grep -qF -- '- **Contract hardening and atomic snapshots:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **Fast engine tests and setup validation:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **Context-preserving commands:**' "$ROOT/CHANGELOG.md" \
@@ -1115,9 +1122,9 @@ if grep -qF '`Knownstate v0.8.1` is the current public release' "$ROOT/AGENTS.md
     && grep -qF -- "- **What's new command:**" "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **One-time upgrade notice:**' "$ROOT/CHANGELOG.md" \
     && grep -qF -- '- **Help and support footer:**' "$ROOT/CHANGELOG.md"; then
-    pass "Release docs agree that v0.9.0 is staged, v0.8.1 is the current public release, and both changelog milestones are complete"
+    pass "Release docs agree that v0.9.0 is the current public release, stale staged wording is gone, and both changelog milestones are complete"
 else
-    fail "Release docs disagree on the staged v0.9.0 release, current public release, or changelog milestones"
+    fail "Release docs disagree on v0.9.0 as the current public release, stale staged wording, or changelog milestones"
 fi
 
 check_file "$ROOT/lib/report_retention.py"
