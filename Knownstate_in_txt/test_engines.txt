@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Fast Python Engine Unit Tests
 # File: tests/test_engines.py
-# Version: 0.8.1
+# Version: 0.9.0
 # Standard-library unittest coverage for lib/ engines.
 # Runs in under two seconds and never writes live runtime state.
 # ============================================================

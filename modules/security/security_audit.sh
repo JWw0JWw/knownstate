@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Security Baseline Audit Module
 # File: modules/security/security_audit.sh
-# Version: 0.8.1
+# Version: 0.9.0
 # Read-only host security posture baseline checks
 # ============================================================
 

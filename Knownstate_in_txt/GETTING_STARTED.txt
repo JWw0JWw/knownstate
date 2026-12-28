@@ -121,8 +121,10 @@ knownstate doctor
 ```
 
 This first-run check makes no changes. It confirms that Bash, Python 3, the
-configuration files, and the report folders are ready, and it lists optional
-tools that add extra checks. If something is missing, it tells you what to do.
+configuration files, and the report folders are ready, checks the threshold,
+report-retention, and timer settings in both configuration files without
+rewriting them, and lists optional tools that add extra checks. If something is
+missing or invalid, it tells you what to do.
 
 ### 2. `knownstate overview` — See the big picture
 

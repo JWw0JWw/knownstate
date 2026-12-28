@@ -3,7 +3,7 @@
 # ============================================================
 # KNOWNSTATE - Interactive Guided Resolution
 # File: modules/resolve/resolve.sh
-# Version: 0.8.1
+# Version: 0.9.0
 # Lists active findings and enforces the 4-tier safety model
 # during guided remediation. Never prompts for sudo.
 # ============================================================
