@@ -1,3 +1,20 @@
+# Knownstate Agent Mirror — Other Sources
+
+- **Bundle:** `11_other_sources.md`
+- **Knownstate Version:** `0.9.0`
+- **Included Files:** 1
+
+## Table of Contents
+
+- [modules/doctor/doctor.sh](#modulesdoctordoctorsh)
+---
+
+## modules/doctor/doctor.sh
+
+- **Path:** `modules/doctor/doctor.sh` | **Language:** bash | **Lines:** 494
+- **Summary:** Doctor (Environment & Readiness Check) — Read-only readiness check for a new or troubleshooting setup. Never changes system state, never prompts for sudo, and never writes a report; it inspects the host and prints fix hints.
+
+```bash
 #!/usr/bin/env bash
 
 # ============================================================
@@ -492,3 +509,4 @@ case "${1:-}" in
         exit 2
         ;;
 esac
+```

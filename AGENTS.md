@@ -11,7 +11,7 @@
    - **Never commit directly to `main`.** Create or switch to a dedicated branch before you make any edit: `feat/<name>` for a new capability, `polish/<name>` for refinement, documentation or ergonomics, or `fix/<name>` for a defect. One task per branch.
    - Leave commit, push, tag, and release steps to the user unless they ask for them, and say which branch you worked on at the end of the session.
    - **Treat every change as public-facing.** Every change must keep full regression coverage (Section 7), clean and current documentation (`README.md`, `AGENTS.md`, `PROGRESS.md`), and **zero personal paths, usernames, hostnames, or host-specific mount UUIDs** in tracked files. Host-specific values belong only in the gitignored `config/local.conf`.
-3. **Project-Local Skills:** Follow the project-specific rules in `.agents/skills/` (`ubuntu-sys-tool`, `cli-polish`, `safe-refactor`, `c-python-bridge`) whenever modifying scripts, Python engines, CLI flags, or tests. Keep `.agents/` listed in `.gitignore` so `sync_txt_mirror.sh` does not encounter `SKILL.md` basename collisions.
+3. **Project-Local Skills:** Follow the project-specific rules in `.agents/skills/` (`ubuntu-sys-tool`, `cli-polish`, `safe-refactor`, `c-python-bridge`) whenever modifying scripts, Python engines, CLI flags, or tests. Keep `.agents/` listed in `.gitignore` so `sync_md_mirror.sh` does not mirror local skill files.
 4. **Context Efficiency:** Use `git diff` to inspect recent changes instead of re-reading entire directories unless needed.
 5. **Handoff / Checkpoint:** Whenever the user says `"checkpoint"` or before ending a session, update `PROGRESS.md` with:
    - What was just completed
@@ -19,7 +19,7 @@
    - Any active bugs or blockers
    - The exact next step to take
 
-   Then run `bash scripts/sync_txt_mirror.sh` (and verify with `--check`) as a mandatory part of every checkpoint or session end so `Knownstate_in_txt/` and `docs/Knownstate_Tree.txt` stay synchronized.
+   Then run `bash scripts/sync_md_mirror.sh` (and verify with `--check`) as a mandatory part of every checkpoint or session end so `Knownstate_md/` and `docs/Knownstate_Tree.txt` stay synchronized.
 
 ---
 
@@ -98,7 +98,7 @@ Knownstate/
 ├── scripts/
 │   ├── install.sh                    # Unprivileged ~/.local/bin installer and safe uninstaller
 │   ├── knownstate-completion.bash    # Static Bash command/report completion
-│   └── sync_txt_mirror.sh            # Checkpoint sync: plain-text mirror + tracked-file repository tree
+│   └── sync_md_mirror.sh             # Checkpoint sync: agent-readable Markdown bundles + repository tree
 ├── docs/
 │   └── Knownstate_Tree.txt           # Tracked repository directory tree
 ├── tests/
@@ -108,7 +108,7 @@ Knownstate/
 ├── reports/                          # Runtime timestamped TXT/CSV audit outputs (gitignored)
 ├── logs/knownstate.log               # Runtime execution log (gitignored)
 ├── backups/                          # Runtime local backup staging directory (gitignored)
-└── Knownstate_in_txt/                # Plain-text mirror of tracked source files for external reference
+└── Knownstate_md/                    # Agent-readable Markdown source bundles (01–11) for external reference
 ```
 
 ---
@@ -192,7 +192,7 @@ Before considering any task complete, agents **must** run and pass all five rele
 1. **Catalog validation (when catalog entries are modified):** `python3 lib/findings_engine.py validate-catalog config/diagnostic_catalog.json` must exit `0` and report the expected entry count.
 2. **Self-test:** `./knownstate selftest` must pass every check (required files, executable bits, `bash -n`, `py_compile`, JSON catalog schema, cross-module `KNOWNSTATE_*` ID registration, contracts, and module behavior). Every added feature, flag, setting, or fix must come with new unit or sandbox assertions in `modules/selftest/selftest.sh`, not just a manual probe.
 3. **Structural suite:** `bash tests/test_structure.sh` must pass every check (structural assertions, CLI command registration, `pipefail` hygiene, non-destructive argument guards, portability literals, and the `0`/`1`/`2` exit-code contract).
-4. **Mirror sync:** `bash scripts/sync_txt_mirror.sh` must run, and then `bash scripts/sync_txt_mirror.sh --check` must exit `0`, so `Knownstate_in_txt/` and `docs/Knownstate_Tree.txt` match the tracked tree.
+4. **Mirror sync:** `bash scripts/sync_md_mirror.sh` must run, and then `bash scripts/sync_md_mirror.sh --check` must exit `0`, so `Knownstate_md/` and `docs/Knownstate_Tree.txt` match the tracked tree.
 5. **Relocated non-Git smoke check and diff hygiene:** export the committed tree with `git archive HEAD | tar -x -C "$(mktemp -d)"` into a temporary directory **outside** the repository, confirm the extract has no `.git`, then run `./knownstate selftest` and `bash tests/test_structure.sh` inside it (both must pass and print their non-Git skip note). `git diff --check` must also be clean, with no whitespace errors or conflict markers.
 
 Supporting rules:

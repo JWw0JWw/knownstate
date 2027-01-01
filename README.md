@@ -597,14 +597,15 @@ python3 lib/findings_engine.py validate-catalog config/diagnostic_catalog.json
 python3 tests/test_engines.py
 ./knownstate selftest
 bash tests/test_structure.sh
-bash scripts/sync_txt_mirror.sh
-bash scripts/sync_txt_mirror.sh --check
+bash scripts/sync_md_mirror.sh
+bash scripts/sync_md_mirror.sh --check
 ```
 
-`Knownstate_in_txt/` and `docs/Knownstate_Tree.txt` are generated
-plain-text mirrors of tracked sources and the repository tree; keep them in sync at
-every checkpoint. A GitHub source tarball or zip download has no `.git` metadata:
-the helper then enumerates the extracted files, and the test suites report
+`Knownstate_md/` holds agent-readable Markdown bundles of tracked sources
+(grouped into 10–11 logical files) and `docs/Knownstate_Tree.txt` is the
+repository tree; keep them in sync at every checkpoint. A GitHub source
+tarball or zip download has no `.git` metadata: the helper then enumerates the
+extracted files, and the test suites report
 `Skipped git mirror drift check (not a Git work tree)` while keeping strict
 `--check` enforcement in a real checkout.
 

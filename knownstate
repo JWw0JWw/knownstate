@@ -198,7 +198,7 @@ case "${1:-help}" in
 	selftest)
 		bash "$KNOWNSTATE_ROOT/modules/selftest/selftest.sh" "${@:2}"
 		;;
-		
+
     health)
         run_health_module "${@:2}"
         ;;
@@ -233,7 +233,7 @@ case "${1:-help}" in
     overview)
         bash "$KNOWNSTATE_ROOT/modules/overview/overview.sh" "${@:2}"
         ;;
-   
+
     trends)
         if (( $# > 2 )); then
             error "Unexpected trends arguments: ${*:3}"
@@ -241,7 +241,7 @@ case "${1:-help}" in
         fi
         python3 "$KNOWNSTATE_ROOT/lib/baseline_engine.py" "${2:-preview}"
         ;;
-        
+
     changes)
         if (( $# > 2 )); then
             error "Unexpected changes arguments: ${*:3}"
@@ -249,7 +249,7 @@ case "${1:-help}" in
         fi
         python3 "$KNOWNSTATE_ROOT/lib/drift_engine.py" "${2:-preview}"
         ;;
-    
+
     investigate)
         bash "$KNOWNSTATE_ROOT/modules/investigate/investigate.sh" "${@:2}"
         ;;
