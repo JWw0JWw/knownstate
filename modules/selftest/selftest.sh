@@ -364,12 +364,34 @@ EOF
         record_fail "Level 4 finding was tagged ACTIONABLE"
     fi
 
-    local investigate_out investigate_ctx_out
+    local investigate_out investigate_ctx_out investigate_no_ctx investigate_info
     investigate_out=$(python3 "$KNOWNSTATE_FINDINGS_ENGINE" render-investigate KNOWNSTATE_APT_CACHE_LARGE 2>&1 || true)
     if [[ "$investigate_out" == *"du -sh /var/cache/apt/archives"* && "$investigate_out" == *"Guided Remediation (Level 2, requires confirmation)"* ]]; then
         record_pass "render-investigate renders catalog diagnostics and remediation"
     else
         record_fail "render-investigate output incomplete: $investigate_out"
+    fi
+
+    if [[ "$investigate_out" == *"How to Fix / Next Steps:"* \
+        && "$investigate_out" == *"What it does :"* \
+        && "$investigate_out" == *"Why it's safe:"* ]]; then
+        record_pass "render-investigate renders the fix playbook and safety explanation"
+    else
+        record_fail "render-investigate fix playbook or safety explanation is missing"
+    fi
+
+    investigate_no_ctx=$(python3 "$KNOWNSTATE_FINDINGS_ENGINE" render-investigate KNOWNSTATE_SERVICE_FAILURE 2>&1 || true)
+    if [[ "$investigate_no_ctx" == *"Tip: pass context like UNIT=apport.service or MOUNT=/home"* ]]; then
+        record_pass "render-investigate prints the unresolved placeholder tip"
+    else
+        record_fail "render-investigate did not print the unresolved placeholder tip"
+    fi
+
+    investigate_info=$(python3 "$KNOWNSTATE_FINDINGS_ENGINE" render-investigate KNOWNSTATE_FIRMWARE_BIOS 2>&1 || true)
+    if [[ "$investigate_info" == *"What You Can Do (Optional):"* ]]; then
+        record_pass "render-investigate uses the optional heading for INFO playbooks"
+    else
+        record_fail "render-investigate missing optional INFO playbook heading"
     fi
 
     local investigate_sig_line investigate_plain_line
@@ -413,8 +435,11 @@ test_remediation_tiers() {
 
     local manual_out level3_out
     manual_out=$(python3 "$KNOWNSTATE_FINDINGS_ENGINE" render-investigate KNOWNSTATE_RO_MOUNT_DETECTED 2>&1 || true)
+    local no_fix_out
     if [[ "$manual_out" == *"Guided Remediation (Level 4"* \
         && "$manual_out" == *"MANUAL ONLY"* \
+        && "$manual_out" == *"What to do   :"* \
+        && "$manual_out" == *"Why to be careful:"* \
         && "$manual_out" != *"Command  :"* ]]; then
         record_pass "Level 4 renders manual guidance without an executable command"
     else
@@ -423,12 +448,22 @@ test_remediation_tiers() {
 
     level3_out=$(python3 "$KNOWNSTATE_FINDINGS_ENGINE" render-investigate KNOWNSTATE_SERVICE_FAILURE UNIT=demo.service 2>&1 || true)
     if [[ "$level3_out" == *"Guided Remediation (Level 3, requires confirmation)"* \
+        && "$level3_out" == *"What it does :"* \
+        && "$level3_out" == *"Why it's safe:"* \
         && "$level3_out" == *"systemctl restart demo.service"* \
         && "$level3_out" == *"Dry-run  :"* \
         && "$level3_out" == *"Verify   :"* ]]; then
         record_pass "Level 3 renders confirmation, dry-run, and verify fields"
     else
         record_fail "Level 3 rendering incomplete: $level3_out"
+    fi
+
+    no_fix_out=$(python3 "$KNOWNSTATE_FINDINGS_ENGINE" render-investigate KNOWNSTATE_CRASH_DUMPS_FOUND 2>&1 || true)
+    if [[ "$no_fix_out" == *"How to Fix / Next Steps:"* \
+        && "$no_fix_out" != *"Guided Remediation"* ]]; then
+        record_pass "Findings without remediation render next_steps without a guided action"
+    else
+        record_fail "No-remediation next_steps rendering is incomplete"
     fi
 
     local tier_file tier_counts tier_actionable
@@ -600,8 +635,12 @@ test_maintenance_remediation_loop() {
         KNOWNSTATE_EXPIRED_REPORTS --catalog "$KNOWNSTATE_CATALOG_FILE" 2>&1 || true)
     if [[ "$engine_out" == *$'level\t1'* \
         && "$engine_out" == *$'verify\t'* \
-        && "$engine_out" == *$'requires_confirm\tfalse'* ]]; then
-        record_pass "get-remediation exposes catalog level, confirmation, and verify fields"
+        && "$engine_out" == *$'requires_confirm\tfalse'* \
+        && "$engine_out" == *$'what_it_does\t'* \
+        && "$engine_out" == *$'why_safe\t'* \
+        && "$engine_out" == *$'next_step_count\t2'* \
+        && "$engine_out" == *$'next_step_1\t'* ]]; then
+        record_pass "get-remediation exposes catalog level, confirmation, verify, and playbook fields"
     else
         record_fail "get-remediation output incomplete: $engine_out"
     fi
@@ -646,6 +685,15 @@ test_maintenance_remediation_loop() {
         record_pass "maintenance_actions reads catalog verification steps"
     else
         record_fail "maintenance_actions could not read catalog verification steps"
+    fi
+
+    local gate_out
+    gate_out=$( (source "$actions"; remediation_gate KNOWNSTATE_APT_CACHE_LARGE false 0 < /dev/null) 2>&1 || true )
+    if [[ "$gate_out" == *"What it does :"* \
+        && "$gate_out" == *"Why it's safe:"* ]]; then
+        record_pass "maintenance remediation_gate shows safety explanations"
+    else
+        record_fail "maintenance remediation_gate missing safety explanations"
     fi
 
     if (source "$actions"; [[ "$AUTO_CLEAN_EXPIRED_REPORTS" == "false" ]]); then
@@ -3665,7 +3713,7 @@ test_v090_resolve() {
 import json, sys
 from pathlib import Path
 
-def finding(fid, severity, title, plain, remediation=None):
+def finding(fid, severity, title, plain, remediation=None, next_steps=None):
     entry = {
         "category": "test",
         "default_severity": severity,
@@ -3676,6 +3724,8 @@ def finding(fid, severity, title, plain, remediation=None):
     }
     if remediation is not None:
         entry["remediation"] = remediation
+    if next_steps is not None:
+        entry["next_steps"] = next_steps
     return entry
 
 findings = {
@@ -3691,7 +3741,10 @@ findings = {
             "requires_confirm": False,
             "dry_run": None,
             "verify": 'grep -q "L1 action" "$KNOWNSTATE_RESOLVE_TEST_MARKER" && echo l1-verified',
+            "what_it_does": "Runs the synthetic level 1 test cleanup.",
+            "why_safe": "It only writes to the sandbox marker file.",
         },
+        ["Check {UNIT} before cleanup.", "Remove only the sandbox test marker."],
     ),
     "KNOWNSTATE_TEST_L2": finding(
         "KNOWNSTATE_TEST_L2",
@@ -3705,7 +3758,10 @@ findings = {
             "requires_confirm": True,
             "dry_run": 'printf "L2 preview %s\\n" "{UNIT}" >> "$KNOWNSTATE_RESOLVE_TEST_PREVIEW"; echo l2-preview',
             "verify": 'grep -q "L2 action demo.service" "$KNOWNSTATE_RESOLVE_TEST_MARKER" && echo l2-verified',
+            "what_it_does": "Runs the synthetic level 2 test cleanup.",
+            "why_safe": "It only writes inside the test sandbox.",
         },
+        ["Preview the cleanup for {UNIT}.", "Confirm only after reading the preview."],
     ),
     "KNOWNSTATE_TEST_L3": finding(
         "KNOWNSTATE_TEST_L3",
@@ -3719,7 +3775,10 @@ findings = {
             "requires_confirm": True,
             "dry_run": 'printf "L3 preview %s\\n" "{UNIT}" >> "$KNOWNSTATE_RESOLVE_TEST_PREVIEW"; echo l3-preview',
             "verify": "echo l3-verify",
+            "what_it_does": "Prints the synthetic manual repair command.",
+            "why_safe": "Nothing runs until you copy and run the command yourself.",
         },
+        ["Inspect {UNIT} logs first.", "Copy the repair command only when ready."],
     ),
     "KNOWNSTATE_TEST_L4": finding(
         "KNOWNSTATE_TEST_L4",
@@ -3733,17 +3792,30 @@ findings = {
             "requires_confirm": True,
             "dry_run": None,
             "verify": "echo l4-verify",
+            "what_it_does": "Explains the manual review for the synthetic finding.",
+            "why_safe": "It changes nothing automatically and keeps manual control.",
         },
+        ["Back up data before touching {UNIT}.", "Do not automate the manual repair."],
     ),
     "KNOWNSTATE_TEST_NO_FIX": finding(
         "KNOWNSTATE_TEST_NO_FIX",
         "NOTICE",
         "Synthetic no-fix finding",
         "No automated fix exists.",
+        None,
+        ["Open the report details.", "Ask an administrator if unsure."],
+    ),
+    "KNOWNSTATE_TEST_INFO": finding(
+        "KNOWNSTATE_TEST_INFO",
+        "INFO",
+        "Synthetic info finding",
+        "Optional information for {UNIT}.",
+        None,
+        ["Run the optional check for {UNIT}.", "Read the output when convenient."],
     ),
 }
 payload = {
-    "schema_version": "1.1",
+    "schema_version": "1.2",
     "placeholder_schema": {"allowed": ["UNIT", "SCOPE_FLAG"]},
     "findings": findings,
 }
@@ -3799,6 +3871,9 @@ PY
     if (( status == 0 )) && [[ "$output" == *"Synthetic level 1 finding"* ]] \
         && [[ "$output" == *"In Plain English : Safe cleanup for demo.service."* ]] \
         && [[ "$output" == *"Safety Level     : [Level 1]"* ]] \
+        && [[ "$output" == *"How to Fix / Next Steps:"* ]] \
+        && [[ "$output" == *"What it does :"* ]] \
+        && [[ "$output" == *"Why it's safe:"* ]] \
         && [[ "$output" == *"not a terminal"* ]] && [[ ! -e "$marker" ]]; then
         record_pass "resolve Level 1 shows details and refuses non-interactive stdin"
     else
@@ -3810,6 +3885,8 @@ PY
     output=$(env "${resolve_env[@]}" bash "$cli" resolve \
         KNOWNSTATE_TEST_L2 UNIT=demo.service < /dev/null 2>&1) || status=$?
     if (( status == 0 )) && [[ "$output" == *"l2-preview"* ]] \
+        && [[ "$output" == *"What it does :"*"Dry-run preview:"* ]] \
+        && [[ "$output" == *"Why it's safe:"*"Dry-run preview:"* ]] \
         && [[ "$output" == *"not a terminal"* ]] \
         && [[ ! -e "$marker" ]] && grep -q 'L2 preview demo.service' "$preview" 2>/dev/null; then
         record_pass "resolve Level 2 runs the preview and stops on non-interactive stdin"
@@ -3864,6 +3941,9 @@ PY
         KNOWNSTATE_TEST_L3 UNIT=manual.service < /dev/null 2>&1) || status=$?
     if (( status == 0 )) && [[ "$output" == *"l3-preview"* ]] \
         && grep -q 'L3 preview manual.service' "$preview" 2>/dev/null \
+        && [[ "$output" == *"How to Fix / Next Steps:"* ]] \
+        && [[ "$output" == *"What it does :"*"[Level 3 — Manual Confirmation Required]"* ]] \
+        && [[ "$output" == *"Why it's safe:"*"[Level 3 — Manual Confirmation Required]"* ]] \
         && [[ "$output" == *"[Level 3 — Manual Confirmation Required]"* ]] \
         && [[ "$output" == *'Repair : printf "%s\n" "L3 repair manual.service"'* ]] \
         && [[ "$output" == *"Verify : echo l3-verify"* ]] \
@@ -3875,9 +3955,22 @@ PY
 
     status=0
     output=$(env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_TEST_L3 < /dev/null 2>&1) || status=$?
+    if (( status == 0 )) \
+        && [[ "$output" == *"Tip: pass context like UNIT=apport.service or MOUNT=/home"* ]]; then
+        record_pass "resolve prints the unresolved placeholder tip"
+    else
+        record_fail "resolve did not print the unresolved placeholder tip (exit $status)"
+    fi
+
+    status=0
+    output=$(env "${resolve_env[@]}" bash "$cli" resolve \
         KNOWNSTATE_TEST_L4 UNIT=critical.service < /dev/null 2>&1) || status=$?
     if (( status == 0 )) \
         && [[ "$output" == *"[Level 4 — Manual Intervention Only]"* ]] \
+        && [[ "$output" == *"How to Fix / Next Steps:"* ]] \
+        && [[ "$output" == *"What to do   :"* ]] \
+        && [[ "$output" == *"Why to be careful:"* ]] \
         && [[ "$output" == *"Guidance : Inspect critical.service by hand; never automate a repair."* ]] \
         && [[ "$output" == *"No command is executed automatically"* ]] && [[ ! -e "$marker" ]]; then
         record_pass "resolve Level 4 prints manual guidance only and exits 0"
@@ -3888,10 +3981,24 @@ PY
     status=0
     output=$(env "${resolve_env[@]}" bash "$cli" resolve \
         KNOWNSTATE_TEST_NO_FIX < /dev/null 2>&1) || status=$?
-    if (( status == 0 )) && [[ "$output" == *"No automated remediation is defined"* ]]; then
+    if (( status == 0 )) \
+        && [[ "$output" == *"No automated remediation is defined"* ]] \
+        && [[ "$output" == *"How to Fix / Next Steps:"* ]] \
+        && [[ "$output" == *"Open the report details."* ]]; then
         record_pass "resolve handles a catalog finding without remediation"
     else
         record_fail "resolve no-remediation finding failed (exit $status)"
+    fi
+
+    status=0
+    output=$(env "${resolve_env[@]}" bash "$cli" resolve \
+        KNOWNSTATE_TEST_INFO UNIT=demo.service < /dev/null 2>&1) || status=$?
+    if (( status == 0 )) \
+        && [[ "$output" == *"What You Can Do (Optional):"* ]] \
+        && [[ "$output" == *"Run the optional check for demo.service."* ]]; then
+        record_pass "resolve shows the optional playbook heading for INFO findings"
+    else
+        record_fail "resolve INFO optional playbook failed (exit $status)"
     fi
 
     status=0

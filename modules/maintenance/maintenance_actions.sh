@@ -135,6 +135,8 @@ remediation_gate() {
     local requires_confirm="${REMEDIATION[requires_confirm]:-true}"
     local dry_run="${REMEDIATION[dry_run]:-}"
     local verify="${REMEDIATION[verify]:-}"
+    local what_it_does="${REMEDIATION[what_it_does]:-}"
+    local why_safe="${REMEDIATION[why_safe]:-}"
 
     info "Finding         : $finding_id"
     info "Remediation tier: Level $level"
@@ -143,6 +145,12 @@ remediation_gate() {
     fi
 
     if (( level >= 4 )); then
+        if [[ -n "$what_it_does" ]]; then
+            printf '  What to do   : %s\n' "$what_it_does"
+        fi
+        if [[ -n "$why_safe" ]]; then
+            printf '  Why to be careful: %s\n' "$why_safe"
+        fi
         warning "Level 4 remediation is manual-only. No command will be executed."
         if [[ -n "$guidance" ]]; then
             printf '  Guidance : %s\n' "$guidance"
@@ -151,6 +159,13 @@ remediation_gate() {
             printf '  Verify   : %s\n' "$verify"
         fi
         return 3
+    fi
+
+    if [[ -n "$what_it_does" ]]; then
+        printf '  What it does : %s\n' "$what_it_does"
+    fi
+    if [[ -n "$why_safe" ]]; then
+        printf "  Why it's safe: %s\n" "$why_safe"
     fi
 
     if [[ "$auto" == "true" && "$level" -gt 1 ]]; then

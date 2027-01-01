@@ -159,8 +159,20 @@ This read-only drill-down explains what the finding means, shows safe
 diagnostic commands, and, when a safe fix exists, shows the exact command, a
 preview (dry run), and how to verify the result. The output includes an
 **In Plain English** line that explains the finding in everyday terms and
-whether you need to act soon. You can also look up a topic such as
-`knownstate investigate storage` or `knownstate investigate services`.
+whether you need to act soon. A **How to Fix / Next Steps** list gives a short
+step-by-step path for warnings, notices, and critical findings; helpful `INFO`
+findings use **What You Can Do (Optional)** instead. Before any fix command,
+the output explains what the action does and why it is safe. Level 4 manual
+guidance uses **What to do** and **Why to be careful** instead. If a finding
+needs context such as `UNIT` or `MOUNT`, a short tip shows how to pass
+`KEY=VALUE`; for example:
+
+```bash
+knownstate investigate KNOWNSTATE_SERVICE_FAILURE UNIT=apport.service
+```
+
+You can also look up a topic such as `knownstate investigate storage` or
+`knownstate investigate services`.
 
 ### 4. `knownstate timer enable overview` — Schedule automatic reports
 
@@ -198,12 +210,18 @@ knownstate resolve KNOWNSTATE_APT_CACHE_LARGE
 knownstate resolve KNOWNSTATE_SERVICE_FAILURE UNIT=foo.service SCOPE_FLAG=--user
 ```
 
-For Level 1 and Level 2 findings, Knownstate shows a preview, asks
+Each finding displays a **How to Fix / Next Steps** playbook from the catalog
+`next_steps` list (or **What You Can Do (Optional)** for helpful `INFO`
+findings), including for findings with no automatic fix. Before the preview or
+confirmation prompt, Levels 1–3 show **What it does** and **Why it's safe**.
+For Level 1 and Level 2 findings, Knownstate then shows a preview, asks
 `Run this Level <N> action now? [y/N]: `, and only runs the fix if you type `y`.
 It then checks the result right away. If you type `n`, press Enter, or run the
 command from a script, it stops safely with no changes. Level 3 findings show
 the repair and check commands for you to copy and run yourself. Level 4
-findings show guidance only and never run anything automatically.
+findings show **What to do** and **Why to be careful** guidance only and never
+run anything automatically. If a placeholder such as `{UNIT}` or `{MOUNT}` is
+still unfilled, a short tip shows how to pass `KEY=VALUE`.
 
 Need to report a problem on GitHub? Create a support bundle first:
 

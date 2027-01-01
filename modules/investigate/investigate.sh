@@ -35,6 +35,8 @@ Usage:
 Context substitution:
     Diagnostic and remediation commands use {KEY} placeholders. Pass
     KEY=VALUE pairs to substitute them, or a bare value to set UNIT.
+    Catalog findings show next steps, remediation safety details, and a
+    tip when a placeholder still needs context.
 
 Topics:
     storage     Filesystem capacity, inode hotspots, mounts, and large directories

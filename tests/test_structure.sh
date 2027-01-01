@@ -226,6 +226,29 @@ else
     fail "Findings engine plain_english placeholder substitution failed"
 fi
 
+investigate_fix=$(python3 "$ROOT/lib/findings_engine.py" render-investigate KNOWNSTATE_APT_CACHE_LARGE 2>/dev/null || true)
+if [[ "$investigate_fix" == *"How to Fix / Next Steps:"* \
+    && "$investigate_fix" == *"What it does :"* \
+    && "$investigate_fix" == *"Why it's safe:"* ]]; then
+    pass "Findings engine renders fix playbooks and remediation safety explanations"
+else
+    fail "Findings engine fix playbook or safety explanation output is missing"
+fi
+
+investigate_optional=$(python3 "$ROOT/lib/findings_engine.py" render-investigate KNOWNSTATE_FIRMWARE_BIOS 2>/dev/null || true)
+if [[ "$investigate_optional" == *"What You Can Do (Optional):"* ]]; then
+    pass "Findings engine uses the optional playbook heading for INFO findings"
+else
+    fail "Findings engine optional INFO playbook heading missing"
+fi
+
+investigate_tip=$(python3 "$ROOT/lib/findings_engine.py" render-investigate KNOWNSTATE_SERVICE_FAILURE 2>/dev/null || true)
+if [[ "$investigate_tip" == *"Tip: pass context like UNIT=apport.service or MOUNT=/home"* ]]; then
+    pass "Findings engine shows the unresolved placeholder tip"
+else
+    fail "Findings engine unresolved placeholder tip missing"
+fi
+
 plain_catalog_dir=$(mktemp -d "/tmp/knownstate_plain_catalog.XXXXXX")
 python3 - "$ROOT/config/diagnostic_catalog.json" "$plain_catalog_dir" <<'PY'
 import json, sys
@@ -301,6 +324,17 @@ if grep -qF 'In Plain English' "$ROOT/README.md" \
     pass "Docs describe the plain-English investigate explanation"
 else
     fail "Docs do not mention the plain_english catalog field or In Plain English output"
+fi
+
+if grep -qF 'next_steps' "$ROOT/README.md" \
+    && grep -qF 'what_it_does' "$ROOT/README.md" \
+    && grep -qF 'why_safe' "$ROOT/README.md" \
+    && grep -qF 'next_steps' "$ROOT/GETTING_STARTED.md" \
+    && grep -qF 'what_it_does' "$ROOT/AGENTS.md" \
+    && grep -qF 'why_safe' "$ROOT/AGENTS.md"; then
+    pass "Docs describe fix playbooks and remediation safety explanations"
+else
+    fail "Docs do not mention next_steps, what_it_does, or why_safe"
 fi
 
 # Verify non-destructive help and argument rejection guards.
@@ -1704,7 +1738,7 @@ python3 - "$resolve_catalog" <<'PY'
 import json, sys
 from pathlib import Path
 
-def finding(fid, severity, title, plain, remediation=None):
+def finding(fid, severity, title, plain, remediation=None, next_steps=None):
     entry = {
         "category": "test",
         "default_severity": severity,
@@ -1715,6 +1749,8 @@ def finding(fid, severity, title, plain, remediation=None):
     }
     if remediation is not None:
         entry["remediation"] = remediation
+    if next_steps is not None:
+        entry["next_steps"] = next_steps
     return entry
 
 findings = {
@@ -1728,7 +1764,10 @@ findings = {
             "requires_confirm": False,
             "dry_run": None,
             "verify": 'grep -q "L1 done" "$KNOWNSTATE_STRUCT_MARKER" && echo l1-verified',
+            "what_it_does": "Runs the structural level 1 test cleanup.",
+            "why_safe": "It only writes inside the structural test sandbox.",
         },
+        ["Check {UNIT} first.", "Run only the sandbox cleanup."],
     ),
     "KNOWNSTATE_APT_CACHE_LARGE": finding(
         "KNOWNSTATE_APT_CACHE_LARGE", "NOTICE", "Structural level 2",
@@ -1740,7 +1779,10 @@ findings = {
             "requires_confirm": True,
             "dry_run": "echo l2-preview",
             "verify": 'grep -q "L2 done" "$KNOWNSTATE_STRUCT_MARKER" && echo l2-verified',
+            "what_it_does": "Runs the structural level 2 test cleanup.",
+            "why_safe": "It only writes inside the structural test sandbox.",
         },
+        ["Preview the cleanup for {UNIT}.", "Confirm after reading the preview."],
     ),
     "KNOWNSTATE_SERVICE_FAILURE": finding(
         "KNOWNSTATE_SERVICE_FAILURE", "WARN", "Structural level 3",
@@ -1752,11 +1794,14 @@ findings = {
             "requires_confirm": True,
             "dry_run": "echo l3-preview",
             "verify": "echo l3-verify",
+            "what_it_does": "Prints the structural manual repair command.",
+            "why_safe": "Nothing runs until you copy the command yourself.",
         },
+        ["Read the logs for {UNIT}.", "Copy the repair command when ready."],
     ),
     "KNOWNSTATE_RO_MOUNT_DETECTED": finding(
         "KNOWNSTATE_RO_MOUNT_DETECTED", "CRITICAL", "Structural level 4",
-        "Manual guidance only.",
+        "Manual guidance only for {UNIT}.",
         {
             "level": 4,
             "description": "Structural level 4 manual step",
@@ -1764,11 +1809,26 @@ findings = {
             "requires_confirm": True,
             "dry_run": None,
             "verify": "echo l4-verify",
+            "what_it_does": "Explains the manual review for the read-only mount.",
+            "why_safe": "It changes nothing automatically and keeps manual control.",
         },
+        ["Back up data for {UNIT}.", "Do not automate the manual repair."],
+    ),
+    "KNOWNSTATE_CRASH_DUMPS_FOUND": finding(
+        "KNOWNSTATE_CRASH_DUMPS_FOUND", "NOTICE", "Structural no-fix finding",
+        "No automated fix exists.",
+        None,
+        ["Structural no-fix step one.", "Structural no-fix step two."],
+    ),
+    "KNOWNSTATE_FIRMWARE_BIOS": finding(
+        "KNOWNSTATE_FIRMWARE_BIOS", "INFO", "Structural info finding",
+        "Optional information for {UNIT}.",
+        None,
+        ["Structural optional step for {UNIT}.", "Read it when convenient."],
     ),
 }
 payload = {
-    "schema_version": "1.1",
+    "schema_version": "1.2",
     "placeholder_schema": {"allowed": ["UNIT", "SCOPE_FLAG"]},
     "findings": findings,
 }
@@ -1816,8 +1876,13 @@ resolve_out=$(env "${local_resolve_env[@]}" bash "$ROOT/knownstate" resolve \
 resolve_out2=$(env "${local_resolve_env[@]}" bash "$ROOT/knownstate" resolve \
     KNOWNSTATE_APT_CACHE_LARGE UNIT=demo.service < /dev/null 2>&1) || true
 if (( resolve_status == 0 )) && [[ ! -e "$resolve_marker" ]] \
+    && [[ "$resolve_out" == *"How to Fix / Next Steps:"* ]] \
+    && [[ "$resolve_out" == *"What it does :"* ]] \
+    && [[ "$resolve_out" == *"Why it's safe:"* ]] \
     && [[ "$resolve_out" == *"not a terminal"* ]] \
     && [[ "$resolve_out2" == *"l2-preview"* ]] \
+    && [[ "$resolve_out2" == *"What it does :"*"Dry-run preview:"* ]] \
+    && [[ "$resolve_out2" == *"Why it's safe:"*"Dry-run preview:"* ]] \
     && [[ "$resolve_out2" == *"not a terminal"* ]]; then
     pass "resolve Levels 1-2 preview and refuse non-interactive stdin without acting"
 else
@@ -1853,16 +1918,43 @@ resolve_l4_status=0
 resolve_l4=$(env "${local_resolve_env[@]}" bash "$ROOT/knownstate" resolve \
     KNOWNSTATE_RO_MOUNT_DETECTED UNIT=manual.service < /dev/null 2>&1) || resolve_l4_status=$?
 if (( resolve_l3_status == 0 && resolve_l4_status == 0 )) \
+    && [[ "$resolve_l3" == *"How to Fix / Next Steps:"* ]] \
+    && [[ "$resolve_l3" == *"What it does :"*"[Level 3 — Manual Confirmation Required]"* ]] \
+    && [[ "$resolve_l3" == *"Why it's safe:"*"[Level 3 — Manual Confirmation Required]"* ]] \
     && [[ "$resolve_l3" == *"l3-preview"* ]] \
     && [[ "$resolve_l3" == *"[Level 3 — Manual Confirmation Required]"* ]] \
     && [[ "$resolve_l3" == *"Repair : echo l3-repair manual.service"* ]] \
     && [[ "$resolve_l3" == *"Verify : echo l3-verify"* ]] \
+    && [[ "$resolve_l4" == *"How to Fix / Next Steps:"* ]] \
     && [[ "$resolve_l4" == *"[Level 4 — Manual Intervention Only]"* ]] \
+    && [[ "$resolve_l4" == *"What to do   :"* ]] \
+    && [[ "$resolve_l4" == *"Why to be careful:"* ]] \
     && [[ "$resolve_l4" == *"Review manual.service by hand."* ]] \
     && [[ ! -e "$resolve_marker" ]]; then
     pass "resolve Level 3 previews manual commands and Level 4 prints guidance only"
 else
     fail "resolve Level 3 or Level 4 behavior failed"
+fi
+
+resolve_nofix_status=0
+resolve_nofix=$(env "${local_resolve_env[@]}" bash "$ROOT/knownstate" resolve \
+    KNOWNSTATE_CRASH_DUMPS_FOUND < /dev/null 2>&1) || resolve_nofix_status=$?
+resolve_info_status=0
+resolve_info=$(env "${local_resolve_env[@]}" bash "$ROOT/knownstate" resolve \
+    KNOWNSTATE_FIRMWARE_BIOS UNIT=demo.service < /dev/null 2>&1) || resolve_info_status=$?
+resolve_tip_status=0
+resolve_tip=$(env "${local_resolve_env[@]}" bash "$ROOT/knownstate" resolve \
+    KNOWNSTATE_SERVICE_FAILURE < /dev/null 2>&1) || resolve_tip_status=$?
+if (( resolve_nofix_status == 0 && resolve_info_status == 0 && resolve_tip_status == 0 )) \
+    && [[ "$resolve_nofix" == *"No automated remediation is defined"* ]] \
+    && [[ "$resolve_nofix" == *"How to Fix / Next Steps:"* ]] \
+    && [[ "$resolve_nofix" == *"Structural no-fix step one."* ]] \
+    && [[ "$resolve_info" == *"What You Can Do (Optional):"* ]] \
+    && [[ "$resolve_info" == *"Structural optional step for demo.service."* ]] \
+    && [[ "$resolve_tip" == *"Tip: pass context like UNIT=apport.service or MOUNT=/home"* ]]; then
+    pass "resolve shows no-remediation and optional INFO playbooks plus placeholder tips"
+else
+    fail "resolve playbook rendering or placeholder tip failed"
 fi
 
 resolve_unknown=0
