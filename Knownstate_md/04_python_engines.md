@@ -1316,7 +1316,7 @@ if __name__ == "__main__":
 
 ## lib/findings_engine.py
 
-- **Path:** `lib/findings_engine.py` | **Language:** python | **Lines:** 1388
+- **Path:** `lib/findings_engine.py` | **Language:** python | **Lines:** 1535
 - **Summary:** Unified Findings & Diagnostic Engine
 
 ```python
@@ -1335,7 +1335,7 @@ import shlex
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 
 # Resolve the checkout beside this file so the catalog is found after a
@@ -1386,6 +1386,25 @@ def parse_context(raw_context: str) -> Dict[str, str]:
 ACTIONABLE_SEVERITIES = ("NOTICE", "WARN", "CRITICAL")
 ACTIONABLE_MAX_LEVEL = 3
 MANUAL_LEVEL = 4
+_PLACEHOLDER_PATTERN = re.compile(r"(?<!\$)\{([A-Z0-9_]+)\}")
+_SINGLE_LINE_FORBIDDEN = ("\t", "\r", "\n")
+CONTEXT_PLACEHOLDER_TIP = (
+    "Tip: pass context like UNIT=apport.service or MOUNT=/home "
+    "to fill in placeholders."
+)
+
+
+def extract_placeholders(text: str) -> List[str]:
+    if not isinstance(text, str):
+        return []
+    return _PLACEHOLDER_PATTERN.findall(text)
+
+
+def catalog_steps(entry: Dict[str, object]) -> List[str]:
+    steps = entry.get("next_steps")
+    if not isinstance(steps, list):
+        return []
+    return [step for step in steps if isinstance(step, str)]
 
 
 def remediation_level(remediation: Dict[str, object]) -> int:
@@ -1975,50 +1994,78 @@ def render_investigate(argv: List[str]) -> int:
         print(f"[FAIL] Unknown Finding ID: {finding_id}")
         return 1
 
-    context: Dict[str, str] = {}
-    for arg in context_args:
-        if "=" in arg:
-            key, value = arg.split("=", 1)
-        else:
-            key, value = "UNIT", arg
-        if key.strip():
-            context[key.strip()] = value.strip()
-
-    print(f"Category     : {entry.get('category', 'unknown')}")
-    print(f"Severity     : {entry.get('default_severity', 'INFO')}")
-    print(f"Title        : {entry.get('title', '')}")
-    print(f"Significance : {entry.get('significance', '')}")
+    context = parse_context_arguments(context_args)
+    severity = entry.get("default_severity", "INFO")
+    lines: List[str] = []
+    lines.append(f"Category     : {entry.get('category', 'unknown')}")
+    lines.append(f"Severity     : {severity}")
+    lines.append(
+        "Title        : "
+        + substitute_placeholders(entry.get("title") or "", context)
+    )
+    lines.append(
+        "Significance : "
+        + substitute_placeholders(entry.get("significance") or "", context)
+    )
     plain_english = entry.get("plain_english")
     if plain_english:
-        print(
+        lines.append(
             "In Plain English : "
             + substitute_placeholders(plain_english, context)
         )
 
     diagnostics = entry.get("diagnostics", [])
-    if diagnostics:
-        print("")
-        print("Recommended Diagnostic Commands:")
+    if isinstance(diagnostics, list) and diagnostics:
+        lines.append("")
+        lines.append("Recommended Diagnostic Commands:")
         for number, command in enumerate(diagnostics, start=1):
-            print(f"  {number}. {substitute_placeholders(command, context)}")
+            if isinstance(command, str):
+                lines.append(
+                    f"  {number}. {substitute_placeholders(command, context)}"
+                )
+
+    next_steps = catalog_steps(entry)
+    if next_steps:
+        lines.append("")
+        if severity == "INFO":
+            lines.append("What You Can Do (Optional):")
+        else:
+            lines.append("How to Fix / Next Steps:")
+        for number, step in enumerate(next_steps, start=1):
+            lines.append(f"  {number}. {substitute_placeholders(step, context)}")
 
     remediation = entry.get("remediation")
-    if remediation:
+    if isinstance(remediation, dict) and remediation:
         level = remediation_level(remediation)
-        print("")
+        lines.append("")
+        description = substitute_placeholders(
+            remediation.get("description") or "", context
+        )
+        guidance = substitute_placeholders(
+            remediation.get("guidance") or "", context
+        )
+        what_it_does = substitute_placeholders(
+            remediation.get("what_it_does") or "", context
+        )
+        why_safe = substitute_placeholders(
+            remediation.get("why_safe") or "", context
+        )
 
         if level >= MANUAL_LEVEL:
-            print("Guided Remediation (Level 4, MANUAL ONLY, NOT AUTO-EXECUTED):")
-            print(f"  Action   : {remediation.get('description', '')}")
-            guidance = remediation.get("guidance") or ""
+            lines.append("Guided Remediation (Level 4, MANUAL ONLY, NOT AUTO-EXECUTED):")
+            lines.append(f"  Action   : {description}")
+            if what_it_does:
+                lines.append(f"  What to do   : {what_it_does}")
+            if why_safe:
+                lines.append(f"  Why to be careful: {why_safe}")
             if guidance:
-                print(f"  Guidance : {guidance}")
+                lines.append(f"  Guidance : {guidance}")
             if remediation.get("verify"):
-                print(
+                lines.append(
                     "  Verify   : "
                     + substitute_placeholders(remediation.get("verify") or "", context)
                 )
-            print(
+            lines.append(
                 "  Note     : Manual intervention required. No command is executed automatically."
             )
         else:
@@ -2027,24 +2074,62 @@ def render_investigate(argv: List[str]) -> int:
                 if remediation.get("requires_confirm")
                 else "no confirmation required"
             )
-            print(f"Guided Remediation (Level {level}, {confirmation}):")
-            print(f"  Action   : {remediation.get('description', '')}")
-            print(
+            lines.append(f"Guided Remediation (Level {level}, {confirmation}):")
+            lines.append(f"  Action   : {description}")
+            if what_it_does:
+                lines.append(f"  What it does : {what_it_does}")
+            if why_safe:
+                lines.append(f"  Why it's safe: {why_safe}")
+            lines.append(
                 "  Command  : "
-                + substitute_placeholders(remediation.get("command", ""), context)
+                + substitute_placeholders(remediation.get("command") or "", context)
             )
             if remediation.get("dry_run"):
-                print(
+                lines.append(
                     "  Dry-run  : "
                     + substitute_placeholders(remediation.get("dry_run") or "", context)
                 )
             if remediation.get("verify"):
-                print(
+                lines.append(
                     "  Verify   : "
                     + substitute_placeholders(remediation.get("verify") or "", context)
                 )
 
+    rendered = "\n".join(lines)
+    if extract_placeholders(rendered):
+        lines.append("")
+        lines.append(CONTEXT_PLACEHOLDER_TIP)
+    print("\n".join(lines))
     return 0
+
+
+def remediation_tsv_fields(
+    entry: Dict[str, object],
+    remediation: Dict[str, object],
+    context: Optional[Dict[str, str]] = None,
+) -> List[tuple]:
+    def resolved(value: object) -> str:
+        text = value if isinstance(value, str) else ""
+        return substitute_placeholders(text, context) if context is not None else text
+
+    fields = [
+        ("description", resolved(remediation.get("description"))),
+        ("command", resolved(remediation.get("command"))),
+        ("guidance", resolved(remediation.get("guidance"))),
+        (
+            "requires_confirm",
+            "true" if remediation.get("requires_confirm") else "false",
+        ),
+        ("dry_run", resolved(remediation.get("dry_run"))),
+        ("verify", resolved(remediation.get("verify"))),
+        ("what_it_does", resolved(remediation.get("what_it_does"))),
+        ("why_safe", resolved(remediation.get("why_safe"))),
+    ]
+    steps = catalog_steps(entry)
+    fields.append(("next_step_count", str(len(steps))))
+    for number, step in enumerate(steps, start=1):
+        fields.append((f"next_step_{number}", resolved(step)))
+    return fields
 
 
 def get_remediation(argv: List[str]) -> int:
@@ -2084,24 +2169,12 @@ def get_remediation(argv: List[str]) -> int:
         return 1
 
     remediation = entry.get("remediation")
-    if not remediation:
+    if not isinstance(remediation, dict) or not remediation:
         print(f"[FAIL] No remediation defined for: {finding_id}", file=sys.stderr)
         return 1
 
-    level = remediation_level(remediation)
-    fields = [
-        ("level", str(level)),
-        ("description", remediation.get("description", "")),
-        ("command", remediation.get("command") or ""),
-        ("guidance", remediation.get("guidance") or ""),
-        (
-            "requires_confirm",
-            "true" if remediation.get("requires_confirm") else "false",
-        ),
-        ("dry_run", remediation.get("dry_run") or ""),
-        ("verify", remediation.get("verify") or ""),
-    ]
-
+    fields = [("level", str(remediation_level(remediation)))]
+    fields.extend(remediation_tsv_fields(entry, remediation))
     for key, value in fields:
         print(f"{key}\t{value}")
 
@@ -2161,33 +2234,22 @@ def resolve_info(argv: List[str]) -> int:
         return 1
 
     context = parse_context_arguments(context_args)
-    remediation = entry.get("remediation") or {}
+    remediation = entry.get("remediation")
+    if not isinstance(remediation, dict):
+        remediation = {}
     level = remediation_level(remediation) if remediation else None
 
     fields = [
         ("finding_id", finding_id),
-        ("title", substitute_placeholders(entry.get("title", ""), context)),
+        ("severity", entry.get("default_severity", "INFO")),
+        ("title", substitute_placeholders(entry.get("title") or "", context)),
         (
             "plain_english",
             substitute_placeholders(entry.get("plain_english") or "", context),
         ),
         ("level", str(level) if level is not None else ""),
-        (
-            "description",
-            substitute_placeholders(remediation.get("description") or "", context),
-        ),
-        (
-            "requires_confirm",
-            "true" if remediation.get("requires_confirm") else "false",
-        ),
-        ("dry_run", substitute_placeholders(remediation.get("dry_run") or "", context)),
-        ("command", substitute_placeholders(remediation.get("command") or "", context)),
-        (
-            "guidance",
-            substitute_placeholders(remediation.get("guidance") or "", context),
-        ),
-        ("verify", substitute_placeholders(remediation.get("verify") or "", context)),
     ]
+    fields.extend(remediation_tsv_fields(entry, remediation, context))
 
     for key, value in fields:
         print(f"{key}\t{value}")
@@ -2330,18 +2392,55 @@ def validate_catalog(catalog_path: Path) -> int:
         print(f"ERROR: Invalid JSON in catalog: {exc}", file=sys.stderr)
         return 1
 
+    if not isinstance(data, dict):
+        print("ERROR: Catalog root must be a JSON object.", file=sys.stderr)
+        return 1
+
     findings = data.get("findings")
     if not isinstance(findings, dict) or not findings:
         print("ERROR: Catalog 'findings' object is missing or empty.", file=sys.stderr)
         return 1
 
-    required_keys = {"category", "default_severity", "title", "significance", "diagnostics"}
     errors = 0
+    if data.get("schema_version") != "1.2":
+        print("ERROR: Catalog schema_version must be '1.2'.", file=sys.stderr)
+        errors += 1
+
+    allowed_placeholders = set()
+    placeholder_schema = data.get("placeholder_schema")
+    if not isinstance(placeholder_schema, dict):
+        print(
+            "ERROR: Catalog 'placeholder_schema.allowed' is missing or empty.",
+            file=sys.stderr,
+        )
+        errors += 1
+    else:
+        raw_allowed = placeholder_schema.get("allowed")
+        if (
+            not isinstance(raw_allowed, list)
+            or not raw_allowed
+            or not all(isinstance(item, str) and item.strip() for item in raw_allowed)
+        ):
+            print(
+                "ERROR: Catalog 'placeholder_schema.allowed' is missing or empty.",
+                file=sys.stderr,
+            )
+            errors += 1
+        else:
+            allowed_placeholders = set(raw_allowed)
+
+    required_keys = {"category", "default_severity", "title", "significance", "diagnostics"}
+    used_placeholders = set()
 
     for fid, entry in findings.items():
         if not fid.startswith("KNOWNSTATE_"):
             print(f"ERROR: Finding ID '{fid}' must start with KNOWNSTATE_", file=sys.stderr)
             errors += 1
+        if not isinstance(entry, dict):
+            print(f"ERROR: Finding '{fid}' must be a JSON object", file=sys.stderr)
+            errors += 1
+            continue
+
         missing = required_keys - set(entry.keys())
         if missing:
             print(f"ERROR: Finding '{fid}' missing keys: {sorted(missing)}", file=sys.stderr)
@@ -2350,9 +2449,15 @@ def validate_catalog(catalog_path: Path) -> int:
         if sev not in SEVERITY_ORDER:
             print(f"ERROR: Finding '{fid}' has invalid severity '{sev}'", file=sys.stderr)
             errors += 1
-        if not isinstance(entry.get("diagnostics"), list):
+
+        diagnostics = entry.get("diagnostics")
+        if not isinstance(diagnostics, list):
             print(f"ERROR: Finding '{fid}' diagnostics must be a list", file=sys.stderr)
             errors += 1
+        else:
+            for text in diagnostics:
+                if isinstance(text, str):
+                    used_placeholders.update(extract_placeholders(text))
 
         if "plain_english" in entry:
             plain_english = entry.get("plain_english")
@@ -2362,6 +2467,45 @@ def validate_catalog(catalog_path: Path) -> int:
                     file=sys.stderr,
                 )
                 errors += 1
+            else:
+                used_placeholders.update(extract_placeholders(plain_english))
+
+        next_steps = entry.get("next_steps")
+        if sev in ("NOTICE", "WARN", "CRITICAL") and "next_steps" not in entry:
+            print(
+                f"ERROR: Finding '{fid}' missing next_steps for severity {sev}",
+                file=sys.stderr,
+            )
+            errors += 1
+        elif "next_steps" in entry:
+            if not isinstance(next_steps, list) or not next_steps:
+                print(
+                    f"ERROR: Finding '{fid}' next_steps must be a non-empty list",
+                    file=sys.stderr,
+                )
+                errors += 1
+            else:
+                if len(next_steps) < 2 or len(next_steps) > 4:
+                    print(
+                        f"ERROR: Finding '{fid}' next_steps must contain 2-4 steps",
+                        file=sys.stderr,
+                    )
+                    errors += 1
+                for index, step in enumerate(next_steps, start=1):
+                    if not isinstance(step, str) or not step.strip():
+                        print(
+                            f"ERROR: Finding '{fid}' next_steps[{index}] must be a non-empty string",
+                            file=sys.stderr,
+                        )
+                        errors += 1
+                        continue
+                    used_placeholders.update(extract_placeholders(step))
+                    if any(ch in step for ch in _SINGLE_LINE_FORBIDDEN):
+                        print(
+                            f"ERROR: Finding '{fid}' next_steps[{index}] must be a single-line string without tabs or newlines",
+                            file=sys.stderr,
+                        )
+                        errors += 1
 
         remediation = entry.get("remediation")
         if remediation is None:
@@ -2370,6 +2514,11 @@ def validate_catalog(catalog_path: Path) -> int:
             print(f"ERROR: Finding '{fid}' remediation must be an object", file=sys.stderr)
             errors += 1
             continue
+
+        for field_name in ("command", "guidance", "dry_run", "verify"):
+            value = remediation.get(field_name)
+            if isinstance(value, str):
+                used_placeholders.update(extract_placeholders(value))
 
         level = remediation.get("level")
         if not isinstance(level, int) or isinstance(level, bool) or not 1 <= level <= 4:
@@ -2380,7 +2529,8 @@ def validate_catalog(catalog_path: Path) -> int:
             errors += 1
             level = 2
 
-        if not remediation.get("description"):
+        description = remediation.get("description")
+        if not isinstance(description, str) or not description.strip():
             print(
                 f"ERROR: Finding '{fid}' remediation.description is required",
                 file=sys.stderr,
@@ -2393,6 +2543,27 @@ def validate_catalog(catalog_path: Path) -> int:
                 file=sys.stderr,
             )
             errors += 1
+
+        for field_name in ("what_it_does", "why_safe"):
+            value = remediation.get(field_name)
+            if not isinstance(value, str) or not value.strip():
+                print(
+                    f"ERROR: Finding '{fid}' remediation.{field_name} must be a non-empty string",
+                    file=sys.stderr,
+                )
+                errors += 1
+            elif any(ch in value for ch in _SINGLE_LINE_FORBIDDEN):
+                print(
+                    f"ERROR: Finding '{fid}' remediation.{field_name} must be a single-line string",
+                    file=sys.stderr,
+                )
+                errors += 1
+            elif extract_placeholders(value):
+                print(
+                    f"ERROR: Finding '{fid}' remediation.{field_name} must not use {{KEY}} placeholders",
+                    file=sys.stderr,
+                )
+                errors += 1
 
         for field_name in ("dry_run", "verify"):
             if field_name not in remediation:
@@ -2411,14 +2582,14 @@ def validate_catalog(catalog_path: Path) -> int:
                 errors += 1
 
         if level <= ACTIONABLE_MAX_LEVEL:
-            if not remediation.get("command"):
+            if not isinstance(remediation.get("command"), str) or not remediation["command"].strip():
                 print(
                     f"ERROR: Finding '{fid}' Level {level} remediation requires a command",
                     file=sys.stderr,
                 )
                 errors += 1
         else:
-            if not remediation.get("guidance"):
+            if not isinstance(remediation.get("guidance"), str) or not remediation["guidance"].strip():
                 print(
                     f"ERROR: Finding '{fid}' Level 4 remediation requires guidance",
                     file=sys.stderr,
@@ -2431,31 +2602,7 @@ def validate_catalog(catalog_path: Path) -> int:
                 )
                 errors += 1
 
-    placeholder_schema = data.get("placeholder_schema") or {}
-    allowed_placeholders = set(placeholder_schema.get("allowed") or [])
-    if not allowed_placeholders:
-        print(
-            "ERROR: Catalog 'placeholder_schema.allowed' is missing or empty.",
-            file=sys.stderr,
-        )
-        errors += 1
-    else:
-        used_placeholders = set()
-        for entry in findings.values():
-            for text in entry.get("diagnostics", []):
-                used_placeholders.update(re.findall(r"\{([A-Z0-9_]+)\}", text))
-            remediation = entry.get("remediation") or {}
-            for field_name in ("command", "guidance", "dry_run", "verify"):
-                used_placeholders.update(
-                    re.findall(
-                        r"\{([A-Z0-9_]+)\}", remediation.get(field_name) or ""
-                    )
-                )
-            if isinstance(entry.get("plain_english"), str):
-                used_placeholders.update(
-                    re.findall(r"\{([A-Z0-9_]+)\}", entry["plain_english"])
-                )
-
+    if allowed_placeholders:
         undeclared = used_placeholders - allowed_placeholders
         if undeclared:
             print(

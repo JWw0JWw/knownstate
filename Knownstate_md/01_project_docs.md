@@ -16,7 +16,7 @@
 
 ## README.md
 
-- **Path:** `README.md` | **Language:** markdown | **Lines:** 631
+- **Path:** `README.md` | **Language:** markdown | **Lines:** 647
 - **Summary:** Knownstate
 
 ````markdown
@@ -239,8 +239,14 @@ knownstate resolve
 knownstate resolve KNOWNSTATE_SERVICE_FAILURE UNIT=foo.service SCOPE_FLAG=--user
 ```
 
-With a Finding ID, it shows the title, `In Plain English` summary, and safety
-level, then enforces the 4-tier boundary:
+With a Finding ID, it shows the title, `In Plain English` summary, safety
+level, and the catalog `next_steps` playbook as **How to Fix / Next Steps**
+(or **What You Can Do (Optional)** for helpful `INFO` findings), including for
+findings without an automated remediation. Levels 1–3 show `what_it_does` as
+**What it does** and `why_safe` as **Why it's safe** before the preview or
+prompt; Level 4 shows **What to do** and **Why to be careful** guidance. If an
+unfilled placeholder such as `{UNIT}` or `{MOUNT}` remains, a short tip shows
+how to pass `KEY=VALUE`. It then enforces the 4-tier boundary:
 
 - **Level 1 and Level 2:** run the catalog dry-run preview, ask
   `Run this Level <N> action now? [y/N]: `, run the catalog command only after
@@ -251,6 +257,11 @@ level, then enforces the 4-tier boundary:
   auto-executed.
 - **Level 4:** print `[Level 4 — Manual Intervention Only]` and the catalog
   guidance, then exit `0` without executing anything.
+
+Direct `knownstate maintenance <action>` commands show the same `What it does`
+and `Why it's safe` explanation before the dry-run preview and confirmation
+prompt. `render-json` schema `1.0` is unchanged; the playbook is shown in the
+human-readable `investigate`, `resolve`, and maintenance output.
 
 An unknown Finding ID exits `1`; invalid usage exits `2`.
 
@@ -380,10 +391,15 @@ Guided Remediation (Level 2, requires confirmation):
 
 Every investigation is read-only. The `In Plain English` line translates the
 technical finding into everyday terms before the diagnostic commands and
-remediation steps. The remediation block names its safety level, the exact
-action command, the dry-run preview, and the check that verifies the result
-afterwards. Level 2–3 actions always ask before running; Level 4 findings print
-guidance only.
+remediation steps. Catalog entries include a `next_steps` playbook shown as
+**How to Fix / Next Steps** (or **What You Can Do (Optional)** for helpful
+`INFO` findings). The remediation block names its safety level, explains
+`what_it_does` as **What it does** and `why_safe` as **Why it's safe** for
+Levels 1–3 (or **What to do** / **Why to be careful** for Level 4), then shows
+the exact action command, the dry-run preview, and the check that verifies the
+result afterwards. Level 2 actions ask before running; Level 3 prints manual
+commands; Level 4 findings print guidance only. If a placeholder such as `{UNIT}` or `{MOUNT}`
+remains unfilled, a short tip shows how to pass `KEY=VALUE`.
 
 ### `knownstate timer status` (Automated `systemd` User Schedules)
 
@@ -657,7 +673,7 @@ MIT. See [LICENSE](LICENSE).
 
 ## GETTING_STARTED.md
 
-- **Path:** `GETTING_STARTED.md` | **Language:** markdown | **Lines:** 306
+- **Path:** `GETTING_STARTED.md` | **Language:** markdown | **Lines:** 324
 - **Summary:** Getting Started with Knownstate
 
 ````markdown
@@ -822,8 +838,20 @@ This read-only drill-down explains what the finding means, shows safe
 diagnostic commands, and, when a safe fix exists, shows the exact command, a
 preview (dry run), and how to verify the result. The output includes an
 **In Plain English** line that explains the finding in everyday terms and
-whether you need to act soon. You can also look up a topic such as
-`knownstate investigate storage` or `knownstate investigate services`.
+whether you need to act soon. A **How to Fix / Next Steps** list gives a short
+step-by-step path for warnings, notices, and critical findings; helpful `INFO`
+findings use **What You Can Do (Optional)** instead. Before any fix command,
+the output explains what the action does and why it is safe. Level 4 manual
+guidance uses **What to do** and **Why to be careful** instead. If a finding
+needs context such as `UNIT` or `MOUNT`, a short tip shows how to pass
+`KEY=VALUE`; for example:
+
+```bash
+knownstate investigate KNOWNSTATE_SERVICE_FAILURE UNIT=apport.service
+```
+
+You can also look up a topic such as `knownstate investigate storage` or
+`knownstate investigate services`.
 
 ### 4. `knownstate timer enable overview` — Schedule automatic reports
 
@@ -861,12 +889,18 @@ knownstate resolve KNOWNSTATE_APT_CACHE_LARGE
 knownstate resolve KNOWNSTATE_SERVICE_FAILURE UNIT=foo.service SCOPE_FLAG=--user
 ```
 
-For Level 1 and Level 2 findings, Knownstate shows a preview, asks
+Each finding displays a **How to Fix / Next Steps** playbook from the catalog
+`next_steps` list (or **What You Can Do (Optional)** for helpful `INFO`
+findings), including for findings with no automatic fix. Before the preview or
+confirmation prompt, Levels 1–3 show **What it does** and **Why it's safe**.
+For Level 1 and Level 2 findings, Knownstate then shows a preview, asks
 `Run this Level <N> action now? [y/N]: `, and only runs the fix if you type `y`.
 It then checks the result right away. If you type `n`, press Enter, or run the
 command from a script, it stops safely with no changes. Level 3 findings show
 the repair and check commands for you to copy and run yourself. Level 4
-findings show guidance only and never run anything automatically.
+findings show **What to do** and **Why to be careful** guidance only and never
+run anything automatically. If a placeholder such as `{UNIT}` or `{MOUNT}` is
+still unfilled, a short tip shows how to pass `KEY=VALUE`.
 
 Need to report a problem on GitHub? Create a support bundle first:
 
@@ -1090,7 +1124,7 @@ easier to keep up to date.
 
 ## AGENTS.md
 
-- **Path:** `AGENTS.md` | **Language:** markdown | **Lines:** 202
+- **Path:** `AGENTS.md` | **Language:** markdown | **Lines:** 204
 - **Summary:** AGENTS.md — Knownstate (`knownstate`) Engineering Guide
 
 ````markdown
@@ -1226,7 +1260,9 @@ All audit modules must integrate with `lib/common.sh` and `lib/findings_engine.p
    - Standard CLI exit codes: `0` (success or user-cancelled prompt), `1` (runtime/operational failure or unknown Finding ID), `2` (invalid CLI usage, wrong argument count, or contract violation).
 3. **Catalog Registration (`config/diagnostic_catalog.json`):**
    - Every `KNOWNSTATE_*` string literal used in any `.sh` module **must** exist in `config/diagnostic_catalog.json` (enforced automatically by `knownstate selftest`).
-   - Required JSON keys per finding: `"category"`, `"default_severity"`, `"title"`, `"significance"`, `"diagnostics"` (list of shell command strings; supports declared `{KEY}` placeholders). Optional keys: `"remediation"` and `"plain_english"`. When present, `"plain_english"` must be a non-empty string whose `{KEY}` placeholders match `placeholder_schema.allowed`; `knownstate investigate` prints it as an `In Plain English :` line right after `Significance :`, and `render-json` schema `1.0` stays unchanged.
+   - Required JSON keys per finding: `"category"`, `"default_severity"`, `"title"`, `"significance"`, `"diagnostics"` (list of shell command strings; supports declared `{KEY}` placeholders). Optional keys: `"remediation"`, `"plain_english"`, and `"next_steps"`. Catalog `schema_version` is `"1.2"`. `"plain_english"` must be a non-empty string whose `{KEY}` placeholders match `placeholder_schema.allowed`; `knownstate investigate` prints it as an `In Plain English :` line right after `Significance :`, and `render-json` schema `1.0` stays unchanged.
+   - Every `NOTICE`, `WARN`, and `CRITICAL` finding must have `"next_steps"`: a non-empty list of 2–4 non-empty single-line strings (no tabs, CR, or LF) whose `{KEY}` placeholders match `placeholder_schema.allowed`. Optional helpful `next_steps` are allowed on `INFO`; pure no-action `INFO` findings may omit them. Shell expansions such as `${VAR}` are not treated as `{KEY}` placeholders. `investigate` and `resolve` render the list as `How to Fix / Next Steps:` (or `What You Can Do (Optional):` for `INFO`), including for findings without remediation, and print a context tip when a placeholder remains unfilled.
+   - Every `"remediation"` object must include non-empty single-line `"what_it_does"` and `"why_safe"` strings with no `{KEY}` placeholders. `investigate` and `resolve` show `What it does :` / `Why it's safe:` for Levels 1–3 and `What to do   :` / `Why to be careful:` for Level 4. `resolve-info` and `get-remediation` emit these fields plus `next_step_count` and flat single-line `next_step_1`, `next_step_2`, ... keys for Bash `IFS=$'\t'` parsing (`resolve-info` substitutes placeholders).
 4. **Machine-Readable Output (`--json`):**
    - Every standalone report writer (`health`, `boot`, `network`, `storage`, `hardware`, `security`, `packages`, `maintenance audit`) and `knownstate overview` accept `--json`, alone or with `--notify`. The complete human-readable report is still saved under `reports/`, dual retention still runs, and notifications still respect `--notify` / `KNOWNSTATE_TIMER_NOTIFY=1`.
    - In json mode stdout carries exactly one JSON document from `lib/findings_engine.py render-json` (`schema_version` `1.0`, `tool`, `version`, `command`, `overall_status`, `counts`, `report_path`, per-module `modules` roll-up for `overview`, and every finding with `id`/`title`/`category`/`context`/`actionable`/`remediation_level`/`remediation_command`/`investigate_command`). Module banners and `[INFO]`/`[PASS]` chatter stay out of stdout, and retention warnings go to stderr.
@@ -1241,7 +1277,7 @@ All audit modules must integrate with `lib/common.sh` and `lib/findings_engine.p
 - **Level 3 (Guided Remediation):** Failed systemd services, firewall/AppArmor changes, package DB errors, mount issues. Print diagnostic/repair commands; **never** auto-execute.
 - **Level 4 (Manual Intervention Only):** Thermal/SMART hardware alerts, exposed ports, security drift, world-writable sensitive paths, filesystem corruption (`fsck` must **never** be run automatically on mounted filesystems), kernel panics/OOMs, unexpected UID 0 accounts.
 
-`knownstate resolve` enforces this model interactively through `modules/resolve/resolve.sh`. With no arguments it reads the latest `overview` report (or prints a quick prompt when none exists) and lists active `NOTICE`/`WARN`/`CRITICAL` findings with their tier and exact `knownstate resolve <ID> [KEY=VALUE ...]` command. With a Finding ID it shows the title, `In Plain English` summary, and safety level: Levels 1–2 run the catalog `dry_run` preview, prompt `Run this Level <N> action now? [y/N]: ` (exiting `0` on `N`, empty input, or non-interactive stdin), run the catalog `command` only after `y`, then immediately run `verify`; Level 3 runs only the read-only preview and prints `[Level 3 — Manual Confirmation Required]` with copy-pasteable repair and verify commands; Level 4 prints `[Level 4 — Manual Intervention Only]` and the catalog guidance without executing anything. Unknown IDs exit `1` and invalid usage exits `2`. The command never prompts for `sudo`.
+`knownstate resolve` enforces this model interactively through `modules/resolve/resolve.sh`. With no arguments it reads the latest `overview` report (or prints a quick prompt when none exists) and lists active `NOTICE`/`WARN`/`CRITICAL` findings with their tier and exact `knownstate resolve <ID> [KEY=VALUE ...]` command. With a Finding ID it shows the title, `In Plain English` summary, safety level, and the `next_steps` playbook: Levels 1–2 show `What it does` and `Why it's safe`, run the catalog `dry_run` preview, prompt `Run this Level <N> action now? [y/N]: ` (exiting `0` on `N`, empty input, or non-interactive stdin), run the catalog `command` only after `y`, then immediately run `verify`; Level 3 shows the same safety details before the read-only preview and prints `[Level 3 — Manual Confirmation Required]` with copy-pasteable repair and verify commands; Level 4 prints `[Level 4 — Manual Intervention Only]`, `What to do`, `Why to be careful`, and the catalog guidance without executing anything. Findings without remediation still show their playbook and the `No automated remediation is defined` message. An unfilled placeholder prints a short `KEY=VALUE` tip. `modules/maintenance/maintenance_actions.sh` shows the same safety explanation in `remediation_gate`. Unknown IDs exit `1` and invalid usage exits `2`. The command never prompts for `sudo`.
 
 ---
 
@@ -1267,7 +1303,7 @@ The v0.9.0 milestone adds core contract hardening and atomic snapshots, the fast
    - Public release assets are `README.md`, the MIT `LICENSE`, `scripts/install.sh`, and `scripts/knownstate-completion.bash`; host-specific values belong only in the gitignored `config/local.conf`, which is loaded immediately after `config/settings.conf`. The installer is unprivileged, refuses unrelated symlink/file collisions, never edits shell profiles or `/usr/local/bin`, and can be exercised safely under a temporary `HOME`. Timer commands reject root and preflight the unprivileged systemd user manager before writing units.
    - `knownstate doctor` is the first-run readiness check. It reports the Bash/Python runtime, the resolved checkout and runtime-directory write access, `PATH` and Bash completion, `config/settings.conf` plus the optional `config/local.conf`, catalog validation, the `systemd` user manager and notifications, and the core/optional utilities (naming the audit module that uses each optional tool). It also validates the active threshold, retention, and timer values read from both configuration files — integer and `0-100` percentage checks, non-negative retention counts, `warn < crit` ordering for disk/inode/memory/temperature pairs, and `lib/timer_engine.py` interval validation for every `TIMER_INTERVAL_*` key — printing `[WARN]` diagnostics with the offending key name and never rewriting either file. It is read-only, saves no report, exits `0`/`1`/`2`, and never prompts for `sudo`.
 5. **Guided Resolution & Sanitized Support Bundles (v0.9.0 Milestone 3) — IMPLEMENTED:**
-   - `knownstate resolve [FINDING_ID [KEY=VALUE ...]]` (`modules/resolve/resolve.sh`) reads the latest `overview` report to list active `NOTICE`/`WARN`/`CRITICAL` findings with tiers and exact resolve commands, or displays one finding's title, `In Plain English` summary, and safety level. Level 1–2 actions preview, prompt `[y/N]`, execute, and verify; Level 3 prints `[Level 3 — Manual Confirmation Required]` plus manual repair/verify commands; Level 4 prints `[Level 4 — Manual Intervention Only]` and guidance only. `lib/findings_engine.py` provides `resolve-info` and `resolve-list` for catalog resolution and report parsing.
+   - `knownstate resolve [FINDING_ID [KEY=VALUE ...]]` (`modules/resolve/resolve.sh`) reads the latest `overview` report to list active `NOTICE`/`WARN`/`CRITICAL` findings with tiers and exact resolve commands, or displays one finding's title, `In Plain English` summary, safety level, `next_steps` playbook, and remediation safety explanation. Level 1–2 actions preview, prompt `[y/N]`, execute, and verify; Level 3 prints `[Level 3 — Manual Confirmation Required]` plus manual repair/verify commands; Level 4 prints `[Level 4 — Manual Intervention Only]`, manual-scope safety details, and guidance only. `lib/findings_engine.py` provides `resolve-info` and `resolve-list` for catalog resolution and report parsing; `resolve-info` and `get-remediation` emit flat single-line `next_step_N`, `next_step_count`, `what_it_does`, and `why_safe` fields.
    - `knownstate bundle [--output PATH]` (`modules/bundle/bundle.sh` with `lib/bundle_engine.py`) is strictly read-only and collects `knownstate --version`, `knownstate doctor`, `knownstate timer status`, `knownstate overview --json` plus the saved report, and whitelisted keys from `config/settings.conf` + `config/local.conf` (never raw shell lines or unknown/secret keys). `lib/bundle_engine.py` deterministically redacts `$USER` → `<USER>`, `$HOME` → `<HOME>`, hostname/FQDN → `<HOST>`, non-loopback IPv4/IPv6 → `<IP_N>`, MAC addresses → `<MAC_N>`, and `/dev/disk/by-uuid/*` or UUIDs → `<UUID_N>` across all collected files. It writes `reports/knownstate_bundle_<YYYYmmdd_HHMMSS>.tar.gz` (or `--output PATH`, refusing to overwrite existing files) with a `MANIFEST.txt` listing every included file and redaction rule, never prompts for `sudo`, and exits `2` on invalid usage.
 6. **Scan Speedups, All-Mount Health, PSI, Drift & Security Audits (v0.9.0 Milestone 4) — IMPLEMENTED:**
    - **Speedups:** `modules/storage/duplicate_scan.py` computes a 4 KiB prefix SHA-256 for same-size candidates before full SHA-256 verification, so every reported duplicate is still confirmed by full hash. `modules/packages/package_audit.sh` caches one `dpkg-query -W` output (`load_dpkg_status`) for both database-state checks and installed package counting. `modules/storage/storage_audit.sh` walks `$HOME` once (`load_home_scan`) and reuses `HOME_SCAN_DATA` for top directories, large files, and old Downloads. `lib/baseline_engine.py` uses `du -sm` with a Python walk fallback and shares `parse_failed_units`/`collect_failed_units` across system and user `systemctl --failed` output. `modules/network/network_audit.sh` bounds the DNS lookup with `timeout 5 getent hosts` (falling back only when `timeout` is unavailable), keeps the DNS failure finding, and accepts `KNOWNSTATE_RESOLV_CONF` as a test hook.
@@ -1277,7 +1313,7 @@ The v0.9.0 milestone adds core contract hardening and atomic snapshots, the fast
 7. **Core Hygiene, Engine Unit Tests & Doctor Config Validation (v0.9.0 Milestones 1–2) — IMPLEMENTED:**
    - Shared report helpers in `lib/common.sh` (`knownstate_parse_report_args`, `knownstate_finish_report_module`) remove duplicate flag parsing and footers; source-time directory creation is gone, `log_write` creates the log directory on demand, and `knownstate --version`/`--help` create no runtime directories.
    - Snapshots (`baseline_history.json`, `software_baseline.json`, `security_baseline.json`) honor `KNOWNSTATE_SNAPSHOT_DIR` and write atomically via a temp file plus `os.replace`. `overview.sh` records `KNOWNSTATE_OVERVIEW_MODULE_FAILED` when a sub-module fails, `storage_audit.sh` decodes fstab octal escapes, `report_retention.py` strips inline comments, and completion drops duplicates and unsupported options.
-   - `tests/test_engines.py` runs 33 standard-library unit tests over `findings_engine`, `report_retention`, `notify_engine`, `timer_engine`, `baseline_engine`, and `drift_engine`; it runs in `tests/test_structure.sh` and CI, including the relocated non-Git export. `tests/test_structure.sh` also runs every report writer with `--json` and parses the documents.
+   - `tests/test_engines.py` runs 35 standard-library unit tests over `findings_engine`, `report_retention`, `notify_engine`, `timer_engine`, `baseline_engine`, and `drift_engine`, including schema `1.2` playbook validation, flat metadata fields, rendering, and JSON schema `1.0` key stability; it runs in `tests/test_structure.sh` and CI, including the relocated non-Git export. `tests/test_structure.sh` also runs every report writer with `--json` and parses the documents.
    - `knownstate doctor` validates the active threshold, retention, and timer values read-only and names each offending key (details in item 4).
 
 ---
@@ -1302,19 +1338,19 @@ Supporting rules:
 
 ## PROGRESS.md
 
-- **Path:** `PROGRESS.md` | **Language:** markdown | **Lines:** 49
+- **Path:** `PROGRESS.md` | **Language:** markdown | **Lines:** 61
 - **Summary:** PROGRESS.md — Knownstate (`knownstate`) Development Status & Roadmap
 
 ````markdown
 # PROGRESS.md — Knownstate (`knownstate`) Development Status & Roadmap
 
-**Current Version:** `0.9.0` | **Public Release:** `0.9.0` | **Last Updated:** 2026-12-28
+**Current Version:** `0.9.0` | **Public Release:** `0.9.0` | **Last Updated:** 2027-01-01
 
 **Status:** `Knownstate v0.9.0` is the current public release at `JWw0JWw/knownstate` (tagged `v0.9.0`). `main` is protected. All eleven report modules, the unified findings engine, catalog-driven remediation, baseline and drift tracking, guided `resolve`, sanitized `bundle`, report timers, retention, notifications, JSON output, `doctor` config validation, and the v0.9.0 speed and audit improvements are merged and pass all Section 7 release gates. Source checkpoints now use the condensed, agent-readable `Knownstate_md/` bundle set generated by `scripts/sync_md_mirror.sh`.
 
 ### Exact Next Step
 
-Review and merge branch `feat/agent-readable-md-mirrors`: it condenses this file for post-`v0.9.0` development and replaces `Knownstate_in_txt/` plus `scripts/sync_txt_mirror.sh` with the 11-bundle `Knownstate_md/` mirror generated by `scripts/sync_md_mirror.sh`. All Section 7 release gates pass; commit, push, and merge stay with the user.
+Review and merge branch `feat/actionable-fix-playbooks`: it adds catalog schema `1.2` plain-English `next_steps` fix playbooks for every `NOTICE`/`WARN`/`CRITICAL` finding, `what_it_does`/`why_safe` explanations for every remediation, safe flat TSV rendering, and placeholder tips in `investigate`, `resolve`, and maintenance actions. All Section 7 release gates pass; commit, push, and merge stay with the user.
 
 ---
 
@@ -1345,6 +1381,18 @@ Implemented on branch `feat/agent-readable-md-mirrors` from `main`.
 - **Files modified:** `PROGRESS.md`, `AGENTS.md`, `README.md`, `.github/workflows/ci.yml`, `knownstate` (trailing-whitespace cleanup so embedded bundle content passes diff checks), `lib/baseline_engine.py` (same cleanup), `modules/selftest/selftest.sh`, `tests/test_structure.sh`, `docs/Knownstate_Tree.txt` (regenerated), and the new `scripts/sync_md_mirror.sh` and `Knownstate_md/` bundles (`01_project_docs.md`, `02_cli_and_core_lib.md`, `03_config_and_catalog.md`, `04_python_engines.md`, `05_health_boot_hardware.md`, `06_network_and_security.md`, `07_storage_and_packages.md`, `08_maintenance_and_backup.md`, `09_reporting_and_ux.md`, `10_tests_and_ci.md`, `11_other_sources.md`); removed `scripts/sync_txt_mirror.sh` and all 46 files under `Knownstate_in_txt/`.
 - **Active bugs or blockers:** none known.
 - **Next step:** review, commit, push, and merge branch `feat/agent-readable-md-mirrors`; commit and push stay with the user.
+
+### 55. [x] Actionable Fix Playbooks & Remediation Safety Explanations (CHECKPOINT 2027-01-01)
+
+Implemented on branch `feat/actionable-fix-playbooks` from `main`.
+
+- **Catalog schema `1.2`:** bumped `config/diagnostic_catalog.json` from `1.1` to `1.2`; added 2–4 plain-English, single-line `next_steps` playbooks to all 63 `NOTICE`/`WARN`/`CRITICAL` findings plus helpful optional playbooks to 8 `INFO` findings (leaving pure no-action `INFO` findings clean), with Ubuntu/Debian troubleshooting, allowlist/ignore keys in `config/local.conf`, and harmless-noise guidance; added single-line `what_it_does` and `why_safe` strings to all 30 remediation objects.
+- **Engine and TSV bridge:** updated `lib/findings_engine.py` to ignore `${VAR}` shell variables in placeholder scans, validate `next_steps` and remediation safety fields, emit flat `next_step_count`/`next_step_N`/`what_it_does`/`why_safe` keys from `resolve-info` and `get-remediation`, render headings, safety details, and the unresolved-placeholder tip in `render-investigate`, and keep `render-json` schema `1.0` keys unchanged.
+- **CLI rendering:** updated `modules/resolve/resolve.sh` to show playbooks for every finding (including no-remediation, Level 3, Level 4, and helpful `INFO`), show `What it does`/`Why it's safe` before previews and commands, show `What to do`/`Why to be careful` for Level 4, and print the context tip; updated `modules/maintenance/maintenance_actions.sh` so `remediation_gate` shows the safety explanation; updated `modules/investigate/investigate.sh` help text.
+- **Tests and docs:** updated synthetic catalogs to schema `1.2` in `modules/selftest/selftest.sh` and `tests/test_structure.sh`; added validation, rendering, flat-field, JSON key-stability, no-remediation, `INFO`, Level 4, maintenance, and placeholder-tip coverage in `tests/test_engines.py`, `modules/selftest/selftest.sh`, and `tests/test_structure.sh`; updated `GETTING_STARTED.md`, `README.md`, and `AGENTS.md`; regenerated `Knownstate_md/` bundles and `docs/Knownstate_Tree.txt`.
+- **Files modified:** `PROGRESS.md`, `AGENTS.md`, `README.md`, `GETTING_STARTED.md`, `config/diagnostic_catalog.json`, `lib/findings_engine.py`, `modules/investigate/investigate.sh`, `modules/resolve/resolve.sh`, `modules/maintenance/maintenance_actions.sh`, `modules/selftest/selftest.sh`, `tests/test_engines.py`, `tests/test_structure.sh`, `Knownstate_md/*.md`, and `docs/Knownstate_Tree.txt`.
+- **Active bugs or blockers:** none known.
+- **Next step:** review, commit, push, and merge branch `feat/actionable-fix-playbooks`; commit and push stay with the user.
 
 ---
 

@@ -12,11 +12,11 @@
 
 ## config/diagnostic_catalog.json
 
-- **Path:** `config/diagnostic_catalog.json` | **Language:** json | **Lines:** 1485
+- **Path:** `config/diagnostic_catalog.json` | **Language:** json | **Lines:** 1893
 
 ```json
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "placeholder_schema": {
     "allowed": [
       "UNIT",
@@ -42,6 +42,11 @@
         "df -hT -x tmpfs -x devtmpfs -x squashfs",
         "sudo du -xhd 1 /var | sort -h | tail -n 15",
         "knownstate storage"
+      ],
+      "next_steps": [
+        "Run `sudo du -xhd 1 /var | sort -h | tail -n 15` to see which system folders use the most space.",
+        "Clear safe caches such as APT archives with `knownstate resolve KNOWNSTATE_APT_CACHE_LARGE` or old journal logs with `knownstate maintenance journal-clean`.",
+        "Move large personal files to another drive, or add storage if the root disk stays above 80% full."
       ]
     },
     "KNOWNSTATE_DISK_SPACE_CRITICAL": {
@@ -61,8 +66,15 @@
         "description": "Manual disk space recovery",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "df -P / | awk 'NR==2 {gsub(\"%\",\"\",$5); print $5}'"
-      }
+        "verify": "df -P / | awk 'NR==2 {gsub(\"%\",\"\",$5); print $5}'",
+        "what_it_does": "Explains how to find the largest space users and free space safely by hand.",
+        "why_safe": "Nothing is deleted automatically; you review and choose every file before moving or removing it."
+      },
+      "next_steps": [
+        "Stop large downloads or updates, then run `sudo du -xhd 1 / | sort -h | tail -n 15` to find the biggest folders.",
+        "Move personal files to another drive or delete only files you have confirmed you no longer need.",
+        "Check `df -h /` again; if it is still near full, clear the APT cache with `knownstate resolve KNOWNSTATE_APT_CACHE_LARGE`."
+      ]
     },
     "KNOWNSTATE_DISK_SPACE_UNKNOWN": {
       "category": "storage",
@@ -73,6 +85,11 @@
       "diagnostics": [
         "df -P /",
         "findmnt /"
+      ],
+      "next_steps": [
+        "Check that the root filesystem is mounted by running `findmnt /` and `df -P /`.",
+        "Review recent kernel storage errors with `journalctl -k -b -p 3 --no-pager | tail -n 30` before rebooting.",
+        "If `/` will not mount, back up important data and check the disk from rescue mode before making changes."
       ]
     },
     "KNOWNSTATE_INODE_OK": {
@@ -91,6 +108,11 @@
       "diagnostics": [
         "df -Pi /",
         "sudo find / -xdev -printf '%h\\n' 2>/dev/null | sort | uniq -c | sort -nr | head -n 15"
+      ],
+      "next_steps": [
+        "Run `df -Pi /` to confirm inode usage.",
+        "Use `knownstate investigate KNOWNSTATE_INODE_HIGH` to list folders with the most files, then remove old session or temporary files you do not need.",
+        "Recheck with `df -Pi /` after cleanup; small files use many file slots even when free space remains."
       ]
     },
     "KNOWNSTATE_INODE_CRITICAL": {
@@ -102,6 +124,11 @@
       "diagnostics": [
         "df -Pi /",
         "sudo find /var /tmp -xdev -printf '%h\\n' 2>/dev/null | sort | uniq -c | sort -nr | head -n 15"
+      ],
+      "next_steps": [
+        "Run `df -Pi /` to confirm the full inode count and see which filesystem is affected.",
+        "Find folders with many small files using `sudo du --inodes -x /var /tmp | sort -n | tail -n 15`.",
+        "Delete unneeded session caches, mail spools, or temporary files, then recheck `df -Pi /`."
       ]
     },
     "KNOWNSTATE_MEMORY_OK": {
@@ -120,6 +147,11 @@
       "diagnostics": [
         "free -h",
         "ps -eo pid,ppid,user,%mem,%cpu,comm --sort=-%mem | head -n 15"
+      ],
+      "next_steps": [
+        "Check the top memory users with `ps -eo pid,user,%mem,rss,comm --sort=-rss | head -n 15`.",
+        "Close unused apps, browser tabs, or virtual machines if the computer feels slow.",
+        "If memory stays high, log out and back in or reboot, then watch for the same program growing again."
       ]
     },
     "KNOWNSTATE_MEMORY_CRITICAL": {
@@ -132,6 +164,11 @@
         "free -h",
         "ps -eo pid,ppid,user,%mem,%cpu,comm --sort=-%mem | head -n 20",
         "journalctl -k -b --no-pager | grep -i -E 'oom|out of memory' | tail -n 20"
+      ],
+      "next_steps": [
+        "Close large apps or browser tabs, then run `ps -eo pid,user,%mem,rss,comm --sort=-rss | head -n 15` to find the top memory user.",
+        "Save work and restart the computer if memory does not recover after closing programs.",
+        "If the problem returns, check `journalctl -k -b -p 3 | grep -iE 'oom|out of memory'` for the process the kernel killed."
       ]
     },
     "KNOWNSTATE_SWAP_OK": {
@@ -151,6 +188,11 @@
         "swapon --show",
         "vmstat 1 5",
         "ps -eo pid,user,%mem,rss,comm --sort=-rss | head -n 15"
+      ],
+      "next_steps": [
+        "Run `swapon --show` and `free -h` to check swap use and free RAM.",
+        "Close heavy apps or stop a runaway process; a reboot clears swap when it is safe to restart.",
+        "If swap is always full, reduce memory demand or add RAM rather than increasing swap size alone."
       ]
     },
     "KNOWNSTATE_SERVICE_OK": {
@@ -178,8 +220,16 @@
         "description": "Restart the failed unit after reviewing its logs",
         "requires_confirm": true,
         "dry_run": "systemctl {SCOPE_FLAG} status {UNIT} --no-pager -l",
-        "verify": "systemctl {SCOPE_FLAG} is-active {UNIT}"
-      }
+        "verify": "systemctl {SCOPE_FLAG} is-active {UNIT}",
+        "what_it_does": "Restarts the failed systemd unit after you review its status and logs.",
+        "why_safe": "The command restarts only that unit, and resolve shows it for you to run manually."
+      },
+      "next_steps": [
+        "Run `systemctl {SCOPE_FLAG} status {UNIT} --no-pager -l` and read the last few error lines.",
+        "Review recent logs with `journalctl {SCOPE_FLAG} -u {UNIT} -n 50 --no-pager` to see why it failed.",
+        "After fixing the cause, run `knownstate resolve KNOWNSTATE_SERVICE_FAILURE UNIT={UNIT}` to review the manual restart command (add `SCOPE_FLAG=--user` for user units).",
+        "Check `systemctl {SCOPE_FLAG} is-active {UNIT}` after the restart; if it fails again, keep the log details for your next step."
+      ]
     },
     "KNOWNSTATE_REBOOT_NOT_REQUIRED": {
       "category": "system",
@@ -197,9 +247,14 @@
       "diagnostics": [
         "cat /var/run/reboot-required.pkgs 2>/dev/null || ls -l /var/run/reboot-required",
         "uname -r"
+      ],
+      "next_steps": [
+        "Save your work and restart when convenient; kernel and core library updates usually need a reboot.",
+        "Check `cat /var/run/reboot-required.pkgs` if you want to know which packages requested it.",
+        "After rebooting, run `knownstate health` to confirm the notice is gone; this is normal after updates, not an emergency."
       ]
     },
-        "KNOWNSTATE_PACKAGE_DB_OK": {
+    "KNOWNSTATE_PACKAGE_DB_OK": {
       "category": "packages",
       "default_severity": "PASS",
       "title": "Debian/APT package database is consistent",
@@ -223,8 +278,15 @@
         "description": "Configure pending or half-installed packages",
         "requires_confirm": true,
         "dry_run": "dpkg --audit",
-        "verify": "dpkg --audit"
-      }
+        "verify": "dpkg --audit",
+        "what_it_does": "Configures packages left half-installed by an interrupted apt or dpkg operation.",
+        "why_safe": "It finishes existing package setup only; resolve shows the audit first and prints the command for you to run manually."
+      },
+      "next_steps": [
+        "Run `dpkg --audit` to list half-installed or broken packages.",
+        "Check the APT history tail for the failed operation, then try `sudo dpkg --configure -a` in a terminal so you can read the prompts.",
+        "If dependency errors remain, run `sudo apt-get -f install` and `sudo apt-get check`; avoid deleting package locks unless no package tool is running."
+      ]
     },
     "KNOWNSTATE_PACKAGE_HELD": {
       "category": "packages",
@@ -234,6 +296,10 @@
       "plain_english": "Some installed packages are pinned to their current version. They will not get updates until they are released from hold; no urgent action is needed unless you need those fixes.",
       "diagnostics": [
         "apt-mark showhold"
+      ],
+      "next_steps": [
+        "Run `apt-mark showhold` to see which packages are pinned.",
+        "Keep holds for packages you intentionally pin; release a hold with `sudo apt-mark unhold <package>` only when you want updates again."
       ]
     },
     "KNOWNSTATE_JOURNAL_ERRORS_NONE": {
@@ -252,6 +318,12 @@
       "diagnostics": [
         "journalctl -p 3 -b --no-pager -n 50",
         "journalctl -p 3 -b --no-pager -o short-monotonic | awk '{print $2}' | sort | uniq -c | sort -nr"
+      ],
+      "next_steps": [
+        "Run `journalctl -p 3 -b --no-pager -n 50` and group the messages by service or driver.",
+        "If the messages are harmless desktop or Bluetooth noise, add a matching pattern to `IGNORED_JOURNAL_REGEX` in `config/local.conf`.",
+        "If a real service is failing, check its unit logs with `systemctl status` and `journalctl -u <unit>` before changing anything.",
+        "Keep `JOURNAL_WARN_DISTINCT_SIGNATURES` in mind: a few startup lines are less urgent than many repeat errors."
       ]
     },
     "KNOWNSTATE_SECURITY_UID0_OK": {
@@ -277,8 +349,15 @@
         "description": "Manual review of unexpected superuser accounts",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "awk -F: '$3 == 0 {print $1}' /etc/passwd"
-      }
+        "verify": "awk -F: '$3 == 0 {print $1}' /etc/passwd",
+        "what_it_does": "Guides a manual review of accounts with root user ID before any account change.",
+        "why_safe": "It never edits accounts automatically so you can verify ownership, logins, and intent first."
+      },
+      "next_steps": [
+        "Run `awk -F: '$3 == 0 {print $1}' /etc/passwd` and confirm whether every account listed should have root access.",
+        "Check recent logins and file ownership for any unexpected account before changing its password or UID.",
+        "Back up `/etc/passwd` and `/etc/shadow`, then remove or re-privilege only the account you have confirmed is unauthorized."
+      ]
     },
     "KNOWNSTATE_FIREWALL_ACTIVE": {
       "category": "security",
@@ -303,8 +382,15 @@
         "description": "Enable the UFW host firewall after reviewing its rules",
         "requires_confirm": true,
         "dry_run": "ufw status verbose",
-        "verify": "ufw status | head -n 1"
-      }
+        "verify": "ufw status | head -n 1",
+        "what_it_does": "Enables the UFW host firewall using the rules already configured on the system.",
+        "why_safe": "The preview shows current rules first, and resolve prints the enable command without changing firewall rules or running it for you."
+      },
+      "next_steps": [
+        "Run `sudo ufw status verbose` to see current rules and confirm SSH or other needed ports are allowed before enabling it.",
+        "If you use remote access, allow that port first, for example `sudo ufw allow OpenSSH`, so you do not lock yourself out.",
+        "If the rules look right, enable UFW with `sudo ufw enable`, then check `sudo ufw status`."
+      ]
     },
     "KNOWNSTATE_APPARMOR_ACTIVE": {
       "category": "security",
@@ -329,8 +415,15 @@
         "description": "Enable and start the AppArmor service",
         "requires_confirm": true,
         "dry_run": "aa-status",
-        "verify": "cat /sys/module/apparmor/parameters/enabled"
-      }
+        "verify": "cat /sys/module/apparmor/parameters/enabled",
+        "what_it_does": "Enables and starts the AppArmor service so loaded security profiles apply.",
+        "why_safe": "It only turns on the existing service; resolve shows aa-status first and prints the enable command for you to run manually."
+      },
+      "next_steps": [
+        "Run `sudo aa-status` and `cat /sys/kernel/security/lsm` to check AppArmor status.",
+        "Install AppArmor if it is missing with `sudo apt install apparmor apparmor-utils`, then reboot if the kernel module is not loaded.",
+        "Enable and start AppArmor with `sudo systemctl enable --now apparmor`, then confirm `aa-status` shows loaded profiles."
+      ]
     },
     "KNOWNSTATE_TMP_PERMS_OK": {
       "category": "security",
@@ -354,10 +447,17 @@
         "description": "Restore the standard 1777 root:root temporary directory permissions",
         "requires_confirm": true,
         "dry_run": "stat -c '%a %U:%G %n' /tmp /var/tmp",
-        "verify": "stat -c '%a %U:%G %n' /tmp /var/tmp"
-      }
+        "verify": "stat -c '%a %U:%G %n' /tmp /var/tmp",
+        "what_it_does": "Restores /tmp and /var/tmp to mode 1777 owned by root.",
+        "why_safe": "Those are the standard shared temporary folder permissions; resolve previews current modes and prints the restore commands for you to run manually."
+      },
+      "next_steps": [
+        "Inspect current modes with `stat -c '%a %U:%G %n' /tmp /var/tmp`.",
+        "If the modes are wrong, restore them with `sudo chmod 1777 /tmp /var/tmp && sudo chown root:root /tmp /var/tmp`.",
+        "If the permissions change again, check startup scripts or mount options that may reset them."
+      ]
     },
-	    "KNOWNSTATE_LARGE_FILES_NONE": {
+    "KNOWNSTATE_LARGE_FILES_NONE": {
       "category": "storage",
       "default_severity": "PASS",
       "title": "No oversized files found above threshold",
@@ -372,6 +472,11 @@
       "plain_english": "Some large files were found in your home folder. Review them when you have time; deleting ones you do not need can free space.",
       "diagnostics": [
         "knownstate storage"
+      ],
+      "next_steps": [
+        "Run `knownstate storage --full` or use the top files list to see the large files in your home folder.",
+        "Move archives, ISO images, or videos you still need to another drive or cloud backup.",
+        "Delete only files you have confirmed you no longer need; adjust `LARGE_FILE_SIZE` or `LARGE_FILE_EXCLUDE_PATHS` in `config/local.conf` if the threshold or skip list is wrong."
       ]
     },
     "KNOWNSTATE_OLD_DOWNLOADS_NONE": {
@@ -389,6 +494,11 @@
       "plain_english": "Older files are sitting in Downloads. They are safe to keep, but removing installers and archives you no longer need frees space.",
       "diagnostics": [
         "find \"$HOME/Downloads\" -type f -mtime +180 -printf '%TY-%Tm-%Td %s %p\\n' | sort | head -n 30"
+      ],
+      "next_steps": [
+        "List old downloads with `ls -lht ~/Downloads | tail -n 30` or use the command shown by `knownstate investigate KNOWNSTATE_OLD_DOWNLOADS_FOUND`.",
+        "Delete installers and archives you no longer need after checking them.",
+        "Change `OLD_DOWNLOAD_DAYS` in `config/local.conf` if you prefer to keep older downloads."
       ]
     },
     "KNOWNSTATE_DUPLICATE_NO_SCAN": {
@@ -399,6 +509,10 @@
       "plain_english": "Knownstate has not scanned for duplicate files yet. Run `knownstate duplicates` when you want to see files that take extra space; nothing is wrong.",
       "diagnostics": [
         "knownstate duplicates"
+      ],
+      "next_steps": [
+        "Run `knownstate duplicates` when you want to find duplicate files and recoverable space.",
+        "Review the saved CSV report before deleting any copies."
       ]
     },
     "KNOWNSTATE_DUPLICATE_NONE": {
@@ -416,6 +530,11 @@
       "plain_english": "The latest scan found duplicate copies of files in your home folder. Review them when convenient; removing extra copies can free space.",
       "diagnostics": [
         "ls -lt \"${KNOWNSTATE_ROOT:-$HOME/Knownstate}/reports/duplicates_\"*.csv | head -n 5"
+      ],
+      "next_steps": [
+        "Open the latest `reports/duplicates_*.csv` file and review the groups with the largest recoverable space.",
+        "Check that copies are truly identical and decide which one location to keep before deleting anything.",
+        "Use `knownstate duplicates --clean` only after previewing, and run `knownstate duplicates` again after cleanup to confirm the space dropped."
       ]
     },
     "KNOWNSTATE_APT_CACHE_OK": {
@@ -440,8 +559,15 @@
         "description": "Clear downloaded APT package archives",
         "requires_confirm": true,
         "dry_run": "du -sh /var/cache/apt/archives",
-        "verify": "du -sm /var/cache/apt/archives"
-      }
+        "verify": "du -sm /var/cache/apt/archives",
+        "what_it_does": "Deletes downloaded .deb installer files from the APT package cache.",
+        "why_safe": "The cache only holds copies of packages that can be downloaded again; installed programs and settings are not touched."
+      },
+      "next_steps": [
+        "Run `du -sh /var/cache/apt/archives` to see how much the package cache uses.",
+        "Use `knownstate resolve KNOWNSTATE_APT_CACHE_LARGE` to preview and clear downloaded `.deb` files; this only removes cached installers.",
+        "Check with `du -sm /var/cache/apt/archives` after cleanup."
+      ]
     },
     "KNOWNSTATE_AUTOREMOVE_NONE": {
       "category": "maintenance",
@@ -465,8 +591,15 @@
         "description": "Review and remove unused dependency packages",
         "requires_confirm": true,
         "dry_run": "apt-get -s autoremove",
-        "verify": "apt-get -s autoremove | grep -c '^Remv '"
-      }
+        "verify": "apt-get -s autoremove | grep -c '^Remv '",
+        "what_it_does": "Removes packages APT marks as no longer needed by installed software.",
+        "why_safe": "You see the exact apt-get simulation list first, and nothing runs until you confirm."
+      },
+      "next_steps": [
+        "Run `apt-get -s autoremove` to preview exactly which unused packages would be removed.",
+        "Use `knownstate resolve KNOWNSTATE_AUTOREMOVE_CANDIDATES` to remove the listed packages after reviewing the preview.",
+        "If you rely on one of them, install it explicitly with `sudo apt install <package>` or keep it with `sudo apt-mark manual <package>` before cleanup."
+      ]
     },
     "KNOWNSTATE_UPDATES_NONE": {
       "category": "maintenance",
@@ -490,8 +623,14 @@
         "description": "Review and install available package upgrades",
         "requires_confirm": true,
         "dry_run": "apt list --upgradable",
-        "verify": "apt list --upgradable"
-      }
+        "verify": "apt list --upgradable",
+        "what_it_does": "Runs the package upgrade step for available software updates after showing the upgradable list.",
+        "why_safe": "It installs normal repository updates only, shows what is pending first, and asks for confirmation."
+      },
+      "next_steps": [
+        "Run `apt list --upgradable` to review the pending updates.",
+        "Apply them with `knownstate resolve KNOWNSTATE_UPDATES_AVAILABLE` or `sudo apt upgrade`, then reboot if the kernel or core libraries changed."
+      ]
     },
     "KNOWNSTATE_JOURNAL_SIZE_OK": {
       "category": "maintenance",
@@ -515,8 +654,15 @@
         "description": "Vacuum archived journal files to configured limits",
         "requires_confirm": true,
         "dry_run": "journalctl --disk-usage",
-        "verify": "journalctl --disk-usage"
-      }
+        "verify": "journalctl --disk-usage",
+        "what_it_does": "Removes archived systemd journal entries older than the configured age or above the size limit.",
+        "why_safe": "Only old archived logs are vacuumed; active logs and current service records are kept."
+      },
+      "next_steps": [
+        "Run `journalctl --disk-usage` to check current log size.",
+        "Use `knownstate resolve KNOWNSTATE_JOURNAL_SIZE_LARGE` to preview and vacuum archived logs to the limits in `config/settings.conf`.",
+        "To keep a larger window, raise `JOURNAL_RETENTION_DAYS` or `JOURNAL_MAX_SIZE` in `config/local.conf` instead of skipping cleanup."
+      ]
     },
     "KNOWNSTATE_OLD_TMP_NONE": {
       "category": "maintenance",
@@ -540,8 +686,15 @@
         "description": "Preview and apply systemd temporary-file cleanup rules",
         "requires_confirm": true,
         "dry_run": "systemd-tmpfiles --clean --dry-run",
-        "verify": "find /tmp /var/tmp -xdev -type f -mtime +7 | wc -l"
-      }
+        "verify": "find /tmp /var/tmp -xdev -type f -mtime +7 | wc -l",
+        "what_it_does": "Applies the systemd-tmpfiles cleanup rules to old files in /tmp and /var/tmp after a dry-run.",
+        "why_safe": "The preview lists candidate files first, only configured age rules are applied, and you confirm before cleanup."
+      },
+      "next_steps": [
+        "Inspect old files with `find /tmp /var/tmp -xdev -type f -mtime +7 2>/dev/null | head -n 30` and check whether any app is still using them.",
+        "Use `knownstate resolve KNOWNSTATE_OLD_TMP_FILES` to preview `systemd-tmpfiles --clean` before applying it.",
+        "Keep files that belong to a running service; change `TMP_FILE_AGE_DAYS` in `config/local.conf` if the age limit is too short."
+      ]
     },
     "KNOWNSTATE_EXPIRED_REPORTS_NONE": {
       "category": "maintenance",
@@ -565,15 +718,21 @@
         "description": "Apply age and per-type count report retention",
         "requires_confirm": false,
         "dry_run": null,
-        "verify": "python3 \"${KNOWNSTATE_ROOT:-$HOME/Knownstate}/lib/report_retention.py\" count --reports-dir \"${KNOWNSTATE_REPORTS_DIR:-${KNOWNSTATE_ROOT:-$HOME/Knownstate}/reports}\" --all --days \"${REPORT_RETENTION_DAYS:-30}\" --settings \"${KNOWNSTATE_SETTINGS_FILE:-${KNOWNSTATE_ROOT:-$HOME/Knownstate}/config/settings.conf}\""
-      }
+        "verify": "python3 \"${KNOWNSTATE_ROOT:-$HOME/Knownstate}/lib/report_retention.py\" count --reports-dir \"${KNOWNSTATE_REPORTS_DIR:-${KNOWNSTATE_ROOT:-$HOME/Knownstate}/reports}\" --all --days \"${REPORT_RETENTION_DAYS:-30}\" --settings \"${KNOWNSTATE_SETTINGS_FILE:-${KNOWNSTATE_ROOT:-$HOME/Knownstate}/config/settings.conf}\"",
+        "what_it_does": "Deletes Knownstate report files that exceed the configured age or per-type count limits.",
+        "why_safe": "Only old Knownstate reports are selected; other files and newer reports stay untouched."
+      },
+      "next_steps": [
+        "Run `knownstate maintenance clean-reports` or `knownstate resolve KNOWNSTATE_EXPIRED_REPORTS`; only old Knownstate reports beyond retention are removed.",
+        "To keep more history, raise `REPORT_RETENTION_DAYS` or the matching `MAX_REPORTS_*` value in `config/local.conf`."
+      ]
     },
     "KNOWNSTATE_CPU_LOAD_OK": {
       "category": "resources",
       "default_severity": "PASS",
       "title": "CPU load average is within normal core capacity",
       "significance": "System CPU load is balanced relative to available logical cores.",
-	  "diagnostics": []
+      "diagnostics": []
     },
     "KNOWNSTATE_CPU_LOAD_HIGH": {
       "category": "resources",
@@ -585,6 +744,11 @@
         "uptime",
         "ps -eo pid,ppid,user,%cpu,%mem,state,comm --sort=-%cpu | head -n 15",
         "vmstat 1 5"
+      ],
+      "next_steps": [
+        "Check `uptime` and `ps -eo pid,user,%cpu,comm --sort=-%cpu | head -n 15` to find the busy process.",
+        "Wait a few minutes to see whether it is a short spike; use `vmstat 1 5` to check for high I/O wait.",
+        "Close or stop the heavy program if load stays above the number of CPU cores, then check again."
       ]
     },
     "KNOWNSTATE_ZOMBIE_PROCESSES_NONE": {
@@ -602,6 +766,11 @@
       "plain_english": "Some finished programs are stuck waiting for their parent program to collect them. This usually points to a buggy app; restarting that app or the computer clears them.",
       "diagnostics": [
         "ps -eo pid,ppid,user,state,comm | awk '$4 ~ /Z/ {print $0}'"
+      ],
+      "next_steps": [
+        "Run `ps -eo pid,ppid,user,state,comm | awk '$4 ~ /Z/ {print $0}'` to list zombies and their parent process IDs.",
+        "Identify the parent program with `ps -p <PPID> -o pid,comm`; restarting that parent usually clears its zombies.",
+        "If the parent is stuck, log out and back in or reboot; if zombies return, report the bug to the parent app."
       ]
     },
     "KNOWNSTATE_MOUNTS_OK": {
@@ -627,8 +796,15 @@
         "description": "Manual filesystem repair and remount",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "journalctl -k -b -p err --no-pager"
-      }
+        "verify": "journalctl -k -b -p err --no-pager",
+        "what_it_does": "Explains how to capture errors and repair a read-only filesystem from rescue mode.",
+        "why_safe": "No repair runs on a mounted volume, so the filesystem cannot be damaged further by an automatic fsck."
+      },
+      "next_steps": [
+        "Capture the kernel errors with `journalctl -k -b -p err --no-pager | tail -n 40` and note the affected mount point.",
+        "Copy important files from the read-only filesystem to another drive or backup location if you can.",
+        "Do not remount read-write or run `fsck` while it is mounted; reboot to rescue mode and repair the filesystem from there."
+      ]
     },
     "KNOWNSTATE_FSTAB_MISSING_MOUNT": {
       "category": "storage",
@@ -646,10 +822,17 @@
         "description": "Mount entries configured in /etc/fstab after verifying them",
         "requires_confirm": true,
         "dry_run": "findmnt --verify",
-        "verify": "findmnt --verify"
-      }
+        "verify": "findmnt --verify",
+        "what_it_does": "Mounts all entries listed in /etc/fstab that are not currently mounted.",
+        "why_safe": "The preview verifies fstab first, and the command only mounts configured entries without editing fstab; resolve prints it for you to run manually."
+      },
+      "next_steps": [
+        "Run `findmnt --verify` and read `/etc/fstab` to find the missing entry and check its device path.",
+        "Make sure the drive or network share is connected and available, then mount only the affected entry.",
+        "Mount configured entries with `sudo mount -a` once the fstab entry is fixed, then verify with `findmnt --verify`."
+      ]
     },
-	    "KNOWNSTATE_BOOT_TIME_OK": {
+    "KNOWNSTATE_BOOT_TIME_OK": {
       "category": "boot",
       "default_severity": "PASS",
       "title": "System boot duration is within expected threshold",
@@ -666,6 +849,11 @@
         "systemd-analyze",
         "systemd-analyze blame | head -n 15",
         "systemd-analyze critical-chain"
+      ],
+      "next_steps": [
+        "Run `systemd-analyze blame | head -n 15` and `systemd-analyze critical-chain` to see which service or device delays startup.",
+        "Check the logs of the top slow service and disable or fix anything you do not need.",
+        "Increase `BOOT_WARN_SECONDS` in `config/local.conf` only if your normal boot time is longer than the default."
       ]
     },
     "KNOWNSTATE_KERNEL_HEALTH_OK": {
@@ -684,6 +872,11 @@
       "diagnostics": [
         "journalctl -k -b -p err --no-pager -n 40",
         "journalctl -k -b --no-pager | grep -i -E 'bug:|call trace|kernel panic|general protection|segfault' | tail -n 30"
+      ],
+      "next_steps": [
+        "Run `journalctl -k -b -p err --no-pager -n 40` and note the device, driver, or trace name.",
+        "If the errors started after a kernel, driver, or firmware update, gather the version and check the matching package changelog.",
+        "Back up important data and re-test after a reboot; seek help with the exact trace before changing kernel settings."
       ]
     },
     "KNOWNSTATE_KERNEL_MEMORY_PRESSURE": {
@@ -702,8 +895,15 @@
         "description": "Manual memory-pressure investigation",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "journalctl -k -b -p 3 | grep -ciE 'oom-kill|out of memory|killed process'"
-      }
+        "verify": "journalctl -k -b -p 3 | grep -ciE 'oom-kill|out of memory|killed process'",
+        "what_it_does": "Explains how to find the process that caused OOM pressure and address its memory use.",
+        "why_safe": "It never kills processes or drops caches automatically; you choose a safe workload or reboot."
+      },
+      "next_steps": [
+        "Read the OOM lines with `journalctl -k -b -p 3 | grep -iE 'oom|out of memory|killed process'` to see which process was killed.",
+        "Close large apps or reduce the workload, then check `ps -eo pid,user,rss,%mem,comm --sort=-rss | head -n 15`.",
+        "If the same service is killed again, fix its memory use or set a safe resource limit; a controlled reboot is safer than dropping caches blindly."
+      ]
     },
     "KNOWNSTATE_KERNEL_STORAGE_ERRORS": {
       "category": "boot",
@@ -721,8 +921,15 @@
         "description": "Manual storage and filesystem diagnosis",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "journalctl -k -b -p 3 | grep -ciE 'i/o error|ext4-fs error|blk_update_request|medium error'"
-      }
+        "verify": "journalctl -k -b -p 3 | grep -ciE 'i/o error|ext4-fs error|blk_update_request|medium error'",
+        "what_it_does": "Explains how to back up data and diagnose disk or filesystem errors from rescue mode.",
+        "why_safe": "No fsck or repair runs on a mounted filesystem, so your data is not put at extra risk."
+      },
+      "next_steps": [
+        "Copy important data off the affected disk now and run `sudo smartctl -H` or `nvme smart-log` if available.",
+        "Check drive cables and connections, then review `journalctl -k -b -p 3 | grep -iE 'i/o error|ext4-fs error|medium error'`.",
+        "Do not run `fsck` on a mounted filesystem; repair it from rescue mode after the backup is safe."
+      ]
     },
     "KNOWNSTATE_KERNEL_HARDWARE_ERRORS": {
       "category": "boot",
@@ -740,8 +947,15 @@
         "description": "Manual hardware, firmware, and driver review",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "journalctl -k -b -p 3 | grep -ciE 'hardware error|mce:|machine check|acpi.*error|failed to load firmware'"
-      }
+        "verify": "journalctl -k -b -p 3 | grep -ciE 'hardware error|mce:|machine check|acpi.*error|failed to load firmware'",
+        "what_it_does": "Explains how to collect hardware, firmware, and driver errors and compare recent changes.",
+        "why_safe": "It changes no drivers or firmware and does not hide errors; you inspect evidence before acting."
+      },
+      "next_steps": [
+        "Capture the exact messages with `journalctl -k -b -p 3 | grep -iE 'hardware error|mce:|machine check|acpi|firmware|drm'`.",
+        "Check cooling, power connections, and whether the issue started after a kernel, BIOS/UEFI, or GPU driver update.",
+        "If messages repeat, test with a live USB or older kernel before replacing hardware, and do not hide the errors with log filters."
+      ]
     },
     "KNOWNSTATE_BOOT_MOUNT_ERRORS": {
       "category": "boot",
@@ -760,8 +974,15 @@
         "description": "Manual boot mount investigation",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "systemctl --failed --type=mount --no-legend --plain | wc -l"
-      }
+        "verify": "systemctl --failed --type=mount --no-legend --plain | wc -l",
+        "what_it_does": "Explains how to inspect failed boot mounts and fstab entries before repairing anything.",
+        "why_safe": "It never force-mounts or repairs storage automatically, so a damaged filesystem is not touched."
+      },
+      "next_steps": [
+        "Run `systemctl --failed --type=mount` and read the current boot errors with `journalctl -b -p 3 | grep -iE 'mount|fstab|fsck'`.",
+        "Compare the failed mount with `/etc/fstab` and check that the device is connected and named correctly.",
+        "Do not force-mount or repair a damaged filesystem while it is mounted; fix the fstab entry or use rescue mode if needed."
+      ]
     },
     "KNOWNSTATE_BOOT_UNIT_FAILURES": {
       "category": "boot",
@@ -779,8 +1000,16 @@
         "description": "Manual systemd startup failure review",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "systemctl --failed --no-legend --plain | wc -l"
-      }
+        "verify": "systemctl --failed --no-legend --plain | wc -l",
+        "what_it_does": "Explains how to review startup unit logs and dependencies before restarting a failed unit.",
+        "why_safe": "It does not create restart loops or change unit files, so a crash-looping service is not retried blindly."
+      },
+      "next_steps": [
+        "Run `journalctl -b -p 3 | grep -iE 'failed to start|dependency failed'` and list any unit that failed during boot.",
+        "Check whether it is a known transient unit such as `apport-autoreport.service`; if so, no action is needed unless it repeats every boot.",
+        "For a real failure, inspect the unit with `systemctl status <unit>` and `journalctl -u <unit> -b`, then fix or restart it.",
+        "If a harmless unit keeps appearing, add its exact name to `IGNORED_BOOT_UNITS` in `config/local.conf` instead of ignoring all boot errors."
+      ]
     },
     "KNOWNSTATE_JOURNAL_RECURRING_ERRORS": {
       "category": "logs",
@@ -798,8 +1027,15 @@
         "description": "Manual recurring-error investigation",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "journalctl -b -1 -p 3 --no-pager -o cat | wc -l"
-      }
+        "verify": "journalctl -b -1 -p 3 --no-pager -o cat | wc -l",
+        "what_it_does": "Explains how to find the service or driver behind repeated boot errors and fix the source.",
+        "why_safe": "It does not hide messages with filters, so real problems stay visible while you investigate."
+      },
+      "next_steps": [
+        "List repeated signatures from the last two boots with `journalctl -b -1 -p 3 --no-pager -o cat | sort | uniq -c | sort -nr | head -n 20`.",
+        "Find the owning service or driver, then read its logs and configuration; fix the source instead of hiding the messages.",
+        "If the repeated lines are harmless desktop noise, add a precise pattern to `IGNORED_JOURNAL_REGEX` in `config/local.conf` after confirming the source."
+      ]
     },
     "KNOWNSTATE_CRASH_DUMPS_NONE": {
       "category": "boot",
@@ -816,6 +1052,11 @@
       "plain_english": "A program crashed earlier and left a crash report in `/var/crash`. You can inspect or remove old reports when convenient; it does not always mean a serious problem.",
       "diagnostics": [
         "ls -lh /var/crash"
+      ],
+      "next_steps": [
+        "List old crash files with `ls -lh /var/crash` and check their dates and program names.",
+        "If a crash happened just after an update or during a one-off app error, it may be harmless; read the report if you need details.",
+        "Remove old reports only after you no longer need them, for example `sudo rm /var/crash/<file>`; use `ubuntu-bug` to report a repeatable crash."
       ]
     },
     "KNOWNSTATE_NET_GATEWAY_OK": {
@@ -835,6 +1076,11 @@
         "ip -brief addr",
         "ip route show",
         "nmcli general status 2>/dev/null || networkctl status 2>/dev/null"
+      ],
+      "next_steps": [
+        "Run `ip route show` and `ip -brief addr` to check whether an interface has an address and a default route.",
+        "Reconnect the Ethernet cable or Wi-Fi network, or restart NetworkManager with `sudo systemctl restart NetworkManager` if needed.",
+        "Check the router or DHCP server if no default route appears, then test with `ip route get 1.1.1.1`."
       ]
     },
     "KNOWNSTATE_NET_DNS_OK": {
@@ -853,6 +1099,11 @@
       "diagnostics": [
         "resolvectl status 2>/dev/null || cat /etc/resolv.conf",
         "getent hosts ubuntu.com"
+      ],
+      "next_steps": [
+        "Run `resolvectl status` or read `/etc/resolv.conf` to check which DNS servers are configured.",
+        "Test the link with `getent hosts ubuntu.com` and check your Wi-Fi or Ethernet connection to the router.",
+        "Set working DNS servers in NetworkManager or a VPN connection, then reconnect and test the lookup again."
       ]
     },
     "KNOWNSTATE_NET_IFACE_ERRORS_NONE": {
@@ -870,9 +1121,14 @@
       "plain_english": "The network card is reporting errors sending or receiving data. Check cables, Wi-Fi signal, and drivers soon if the connection is unreliable.",
       "diagnostics": [
         "ip -s link"
+      ],
+      "next_steps": [
+        "Run `ip -s link` and note which interface shows growing RX or TX errors or drops.",
+        "For wired links, reseat the cable and try another port or cable; for Wi-Fi, move closer to the access point.",
+        "If errors continue, update or roll back the network driver and compare the result after a reboot."
       ]
     },
-        "KNOWNSTATE_TREND_STABLE": {
+    "KNOWNSTATE_TREND_STABLE": {
       "category": "trends",
       "default_severity": "PASS",
       "title": "System metrics are stable compared to previous baseline",
@@ -889,6 +1145,11 @@
         "sudo du -xhd 1 / 2>/dev/null | sort -h | tail -n 15",
         "du -xhd 1 \"$HOME\" 2>/dev/null | sort -h | tail -n 15",
         "knownstate overview diff"
+      ],
+      "next_steps": [
+        "Run `sudo du -xhd 1 / | sort -h | tail -n 15` and `du -xhd 1 \"$HOME\" | sort -h | tail -n 15` to find what grew.",
+        "Check recent downloads, logs, backups, virtual machines, or package caches that changed since the last snapshot.",
+        "Move or delete confirmed-unneeded files, then run `knownstate overview diff` to confirm growth has slowed."
       ]
     },
     "KNOWNSTATE_TREND_JOURNAL_SPIKE": {
@@ -900,6 +1161,11 @@
       "diagnostics": [
         "journalctl --disk-usage",
         "journalctl -b -p err --no-pager -n 30"
+      ],
+      "next_steps": [
+        "Run `journalctl --disk-usage` to confirm current log size and compare it with the last snapshot.",
+        "Run `journalctl -b -p err --no-pager -n 30` and look for repeated messages or service names.",
+        "Fix or restart the noisy service, or clean archived logs with `knownstate maintenance journal-clean` if disk space is tight."
       ]
     },
     "KNOWNSTATE_TREND_NEW_FAILURES": {
@@ -911,6 +1177,11 @@
       "diagnostics": [
         "systemctl --failed --no-pager",
         "systemctl --user --failed --no-pager"
+      ],
+      "next_steps": [
+        "Run `systemctl --failed --no-pager` and `systemctl --user --failed --no-pager` to list the newly failed units.",
+        "Read each unit's recent logs with `journalctl -u <unit> -n 50 --no-pager` to find the cause.",
+        "Fix the cause, then restart the unit and confirm it stays active; ignore known transient units only after checking their logs."
       ]
     },
     "KNOWNSTATE_DRIFT_NONE": {
@@ -930,6 +1201,11 @@
         "knownstate changes",
         "grep -E '^(Start-Date|Commandline|Install|Upgrade|Remove):' /var/log/apt/history.log | tail -n 25",
         "systemctl list-unit-files --state=enabled --no-pager"
+      ],
+      "next_steps": [
+        "Run `knownstate changes` to review added or upgraded packages, services, autostart entries, and user timers.",
+        "Check whether each change matches an update or installation you made; investigate anything you do not recognize.",
+        "If everything is expected, the next snapshot records the new state; if not, undo the change or review the related logs."
       ]
     },
     "KNOWNSTATE_DIAG_INVENTORY_OK": {
@@ -959,6 +1235,10 @@
       "diagnostics": [
         "ls -la /sys/firmware",
         "dmesg | grep -iE 'BIOS|UEFI|EFI'"
+      ],
+      "next_steps": [
+        "Run `ls -la /sys/firmware` and `dmesg | grep -iE 'BIOS|UEFI|EFI'` if you need to confirm the boot mode.",
+        "No action is needed for most users; use UEFI mode only if your hardware supports it and you need Secure Boot or modern firmware features."
       ]
     },
     "KNOWNSTATE_DIAG_VIRTUALIZED": {
@@ -989,8 +1269,16 @@
         "description": "Manual listener exposure review",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "ss -tulnp"
-      }
+        "verify": "ss -tulnp",
+        "what_it_does": "Explains how to identify an exposed service and bind it to localhost or allowlist it.",
+        "why_safe": "It makes no firewall or service changes automatically, so you review the listener and access needs first."
+      },
+      "next_steps": [
+        "Run `sudo ss -tulnp` and match the listening port to its process and service.",
+        "Bind the service to `127.0.0.1` or `[::1]` if it only needs local access, then reload or restart it.",
+        "If other machines must connect, allow the port or enable UFW protection, and add it to `ALLOWED_EXTERNAL_PORTS` in `config/local.conf`.",
+        "Recheck with `knownstate network`; never expose a service without a firewall and authentication."
+      ]
     },
     "KNOWNSTATE_NET_NO_EXPOSED_PORTS": {
       "category": "network",
@@ -1019,8 +1307,15 @@
         "description": "Install available security and package upgrades",
         "requires_confirm": true,
         "dry_run": "apt-get -s upgrade | grep -i security",
-        "verify": "apt-get -s upgrade | grep -ci security"
-      }
+        "verify": "apt-get -s upgrade | grep -ci security",
+        "what_it_does": "Applies available package upgrades, including pending security updates, after showing the simulation.",
+        "why_safe": "Only repository upgrades are installed; you see the preview first and confirm before anything runs."
+      },
+      "next_steps": [
+        "Run `apt list --upgradable 2>/dev/null | grep -i security` to see the pending security updates.",
+        "Back up important data and apply them with `knownstate resolve KNOWNSTATE_SECURITY_UPDATES_PENDING` or `sudo apt upgrade`.",
+        "Reboot if the kernel or core libraries were updated, then recheck `knownstate security`."
+      ]
     },
     "KNOWNSTATE_SECURITY_UPDATES_NONE": {
       "category": "security",
@@ -1069,8 +1364,15 @@
         "description": "Manual privileged-group review",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "python3 \"${KNOWNSTATE_ROOT:-$HOME/Knownstate}/lib/drift_engine.py\" security-drift"
-      }
+        "verify": "python3 \"${KNOWNSTATE_ROOT:-$HOME/Knownstate}/lib/drift_engine.py\" security-drift",
+        "what_it_does": "Explains how to compare privileged group members with the baseline and remove unauthorized access.",
+        "why_safe": "It changes no group membership automatically; you confirm whether the change was intentional."
+      },
+      "next_steps": [
+        "Compare current members with the baseline using `getent group sudo` and `cat snapshots/security_baseline.json`.",
+        "If you made the change, remove `snapshots/security_baseline.json` so the next run records a fresh baseline.",
+        "If the change was not authorized, remove the account from the group with `sudo gpasswd -d <user> <group>` and review its login history."
+      ]
     },
     "KNOWNSTATE_SECURITY_CONFIG_BASELINE": {
       "category": "security",
@@ -1107,8 +1409,15 @@
         "description": "Manual critical-config review",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "python3 \"${KNOWNSTATE_ROOT:-$HOME/Knownstate}/lib/drift_engine.py\" security-drift"
-      }
+        "verify": "python3 \"${KNOWNSTATE_ROOT:-$HOME/Knownstate}/lib/drift_engine.py\" security-drift",
+        "what_it_does": "Explains how to review a changed critical configuration file and restore or accept it.",
+        "why_safe": "It never rewrites critical configuration files automatically, so a bad restore cannot lock you out."
+      },
+      "next_steps": [
+        "Inspect the changed file and compare it with the expected settings for boot, firewall, or SSH.",
+        "Restore the file manually from a known-good backup if the change was not authorized; do not overwrite it blindly.",
+        "If the change was intentional, delete `snapshots/security_baseline.json` to accept the new state on the next run."
+      ]
     },
     "KNOWNSTATE_SECURITY_WORLD_WRITABLE_OK": {
       "category": "security",
@@ -1137,8 +1446,15 @@
         "description": "Manual privilege/permission review",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "find /etc /usr/local/bin /usr/local/sbin -xdev -maxdepth 3 -perm -0002 ! -type l -print"
-      }
+        "verify": "find /etc /usr/local/bin /usr/local/sbin -xdev -maxdepth 3 -perm -0002 ! -type l -print",
+        "what_it_does": "Explains how to review world-writable paths and remove or constrain their permissions.",
+        "why_safe": "It changes no permissions automatically; you check ownership and purpose before using chmod."
+      },
+      "next_steps": [
+        "List the flagged paths with `find /etc /usr/local/bin /usr/local/sbin -xdev -maxdepth 3 -perm -0002 ! -type l`.",
+        "Check which package or app owns each path before changing permissions.",
+        "Remove the world-writable bit with `sudo chmod o-w <path>`, or add the sticky bit with `sudo chmod +t <path>` only for a shared drop directory."
+      ]
     },
     "KNOWNSTATE_THERMAL_OK": {
       "category": "hardware",
@@ -1169,8 +1485,15 @@
         "description": "Manual cooling and airflow inspection",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "sensors"
-      }
+        "verify": "sensors",
+        "what_it_does": "Explains how to check fans, airflow, and workload when the CPU is running hot.",
+        "why_safe": "It keeps thermal protection enabled and does not raise thresholds to hide the warning."
+      },
+      "next_steps": [
+        "Check temperatures and fan speed with `sensors` and confirm vents are not blocked.",
+        "Reduce heavy workloads or move the computer to a cooler, well-ventilated place.",
+        "Clean dust from fans and heatsinks; if heat persists at idle, inspect cooling hardware before raising any threshold."
+      ]
     },
     "KNOWNSTATE_THERMAL_CRITICAL": {
       "category": "hardware",
@@ -1190,8 +1513,15 @@
         "description": "Manual overheating response",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "sensors"
-      }
+        "verify": "sensors",
+        "what_it_does": "Explains how to cool the system and check the cooler when the CPU reaches a critical temperature.",
+        "why_safe": "It does not disable thermal shutdown or masking thresholds, so hardware protection stays active."
+      },
+      "next_steps": [
+        "Stop heavy jobs and close games or video encoders so the CPU can cool.",
+        "Check that fans spin and vents are clear; use `sensors` to watch temperatures drop.",
+        "If the temperature stays high while idle, shut down and inspect the cooler and thermal paste before using the computer again."
+      ]
     },
     "KNOWNSTATE_THERMAL_UNAVAILABLE": {
       "category": "hardware",
@@ -1204,6 +1534,10 @@
         "ls /sys/class/thermal/",
         "grep -H . /sys/class/thermal/thermal_zone*/type",
         "knownstate hardware"
+      ],
+      "next_steps": [
+        "Install the sensor tools with `sudo apt install lm-sensors` and run `sudo sensors-detect` if you want temperature checks.",
+        "Run `knownstate hardware` again; no fault was found if sensors or the kernel log remain unavailable."
       ]
     },
     "KNOWNSTATE_THERMAL_THROTTLE_NONE": {
@@ -1233,8 +1567,15 @@
         "description": "Manual thermal throttling review",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "journalctl -k -b -q --no-pager | grep -Ei 'thermal.*throttl|package temperature above threshold|cpu clock throttled'"
-      }
+        "verify": "journalctl -k -b -q --no-pager | grep -Ei 'thermal.*throttl|package temperature above threshold|cpu clock throttled'",
+        "what_it_does": "Explains how to inspect cooling hardware and workload after the CPU throttled to avoid heat damage.",
+        "why_safe": "It leaves throttling and trip points enabled, preserving the CPU's own protection."
+      },
+      "next_steps": [
+        "Run the kernel throttling search in `knownstate investigate KNOWNSTATE_THERMAL_THROTTLE` and note the timestamps.",
+        "Check `sensors`, clean vents and fans, and make sure the heatsink is seated properly on laptops and desktops.",
+        "If throttling happens during normal work, limit heavy jobs or improve cooling; do not disable thermal protection."
+      ]
     },
     "KNOWNSTATE_SMART_HEALTH_OK": {
       "category": "hardware",
@@ -1266,8 +1607,15 @@
         "description": "Manual drive replacement review",
         "requires_confirm": true,
         "dry_run": null,
-        "verify": "sudo smartctl -H /dev/sda"
-      }
+        "verify": "sudo smartctl -H /dev/sda",
+        "what_it_does": "Explains how to back up data and replace a drive whose SMART health check failed.",
+        "why_safe": "It avoids risky firmware or partition changes and puts data backup first."
+      },
+      "next_steps": [
+        "Copy irreplaceable files and a fresh backup off this drive now, then stop writing new data to it.",
+        "Record the drive name and health details with `lsblk -d -o NAME,MODEL` and `sudo smartctl -H /dev/sda`.",
+        "Replace the drive and restore from backup; do not rely on firmware updates or partition tools to fix a failing SMART status."
+      ]
     },
     "KNOWNSTATE_SMART_UNAVAILABLE": {
       "category": "hardware",
@@ -1280,6 +1628,10 @@
         "lsblk -d -o NAME,TYPE,MODEL",
         "sudo smartctl -H /dev/sda",
         "knownstate hardware"
+      ],
+      "next_steps": [
+        "Install `smartmontools` with `sudo apt install smartmontools` if you want drive health checks.",
+        "Run `knownstate hardware` again; SMART checks may need administrator rights for the drive device."
       ]
     },
     "KNOWNSTATE_DISK_MOUNT_WARN": {
@@ -1292,6 +1644,11 @@
         "df -hT {MOUNT}",
         "sudo du -xhd 1 {MOUNT} | sort -h | tail -n 15",
         "knownstate health --full"
+      ],
+      "next_steps": [
+        "Run `df -hT {MOUNT}` to confirm free space and `sudo du -xhd 1 {MOUNT} | sort -h | tail -n 15` to find large folders.",
+        "Move or delete confirmed-unneeded files on `{MOUNT}`, or clean caches and old logs on that filesystem.",
+        "If this is a mount you intentionally skip, add a glob pattern to `MOUNT_IGNORE_PATTERNS` in `config/local.conf`."
       ]
     },
     "KNOWNSTATE_DISK_MOUNT_CRITICAL": {
@@ -1304,6 +1661,11 @@
         "df -hT {MOUNT}",
         "sudo du -xhd 1 {MOUNT} | sort -h | tail -n 15",
         "knownstate health --full"
+      ],
+      "next_steps": [
+        "Run `df -hT {MOUNT}` and `sudo du -xhd 1 {MOUNT} | sort -h | tail -n 15` to find what fills this filesystem.",
+        "Move or delete confirmed-unneeded files on `{MOUNT}`, or clear old logs and caches on that filesystem.",
+        "Check `df -hT {MOUNT}` again; if space does not free up, look for a deleted file still held open by a process."
       ]
     },
     "KNOWNSTATE_DISK_MOUNTS_OK": {
@@ -1327,6 +1689,11 @@
         "df -PiT {MOUNT}",
         "sudo find {MOUNT} -xdev -type f -printf '%h\\n' | sort | uniq -c | sort -nr | head -n 15",
         "knownstate health --full"
+      ],
+      "next_steps": [
+        "Run `df -PiT {MOUNT}` to confirm the inode count and filesystem.",
+        "Find folders with many files using `sudo du --inodes -x {MOUNT} | sort -n | tail -n 15`.",
+        "Remove temporary or session files you no longer need, then recheck; use `MOUNT_IGNORE_PATTERNS` in `config/local.conf` only for mounts you intentionally skip."
       ]
     },
     "KNOWNSTATE_INODE_MOUNT_CRITICAL": {
@@ -1339,6 +1706,11 @@
         "df -PiT {MOUNT}",
         "sudo find {MOUNT} -xdev -type f -printf '%h\\n' | sort | uniq -c | sort -nr | head -n 15",
         "knownstate health --full"
+      ],
+      "next_steps": [
+        "Run `df -PiT {MOUNT}` to confirm inode use and identify the filesystem.",
+        "Find folders with many small files using `sudo du --inodes -x {MOUNT} | sort -n | tail -n 15`.",
+        "Remove unneeded caches, session files, or temporary files on `{MOUNT}` and recheck `df -PiT {MOUNT}`."
       ]
     },
     "KNOWNSTATE_INODE_MOUNTS_OK": {
@@ -1361,6 +1733,11 @@
       "diagnostics": [
         "cat /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io",
         "knownstate health --full"
+      ],
+      "next_steps": [
+        "Check `cat /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io` to see whether CPU, memory, or I/O is under pressure.",
+        "Use `ps` and `vmstat 1 5` to find a busy program or slow disk while the system feels slow.",
+        "Reduce the workload or add resources if pressure stays high; short spikes during updates or backups are usually harmless."
       ]
     },
     "KNOWNSTATE_PSI_OK": {
@@ -1394,6 +1771,10 @@
       "diagnostics": [
         "ss -tulnp",
         "knownstate network"
+      ],
+      "next_steps": [
+        "This first run only records the current external listeners; no action is needed now.",
+        "Run `knownstate network` again later to see new listeners, and add expected ports to `ALLOWED_EXTERNAL_PORTS` in `config/local.conf`."
       ]
     },
     "KNOWNSTATE_NET_NEW_LISTENER": {
@@ -1406,6 +1787,11 @@
         "ss -tulnp",
         "knownstate network",
         "knownstate changes"
+      ],
+      "next_steps": [
+        "Run `sudo ss -tulnp` and match the listening address and port to its process.",
+        "If it is an app you installed and need, add its port to `ALLOWED_EXTERNAL_PORTS` in `config/local.conf` after checking the firewall.",
+        "If it should be local only, bind it to `127.0.0.1` or stop the service; recheck with `knownstate network`."
       ]
     },
     "KNOWNSTATE_NET_LISTENERS_OK": {
@@ -1439,6 +1825,11 @@
         "cat /etc/apt/apt.conf.d/20auto-upgrades 2>/dev/null",
         "systemctl status unattended-upgrades --no-pager",
         "knownstate security --full"
+      ],
+      "next_steps": [
+        "Run `cat /etc/apt/apt.conf.d/20auto-upgrades` and `systemctl status unattended-upgrades --no-pager` to check current settings.",
+        "Enable the service with `sudo systemctl enable --now unattended-upgrades` and install `unattended-upgrades` if it is missing.",
+        "Turn on automatic checks with `sudo dpkg-reconfigure -plow unattended-upgrades`, then confirm the service is active."
       ]
     },
     "KNOWNSTATE_SECURITY_BACKUP_NOT_CONFIGURED": {
@@ -1450,6 +1841,10 @@
       "diagnostics": [
         "grep -n BACKUP_EXPECT_DIR config/settings.conf config/local.conf 2>/dev/null",
         "knownstate security --full"
+      ],
+      "next_steps": [
+        "Set `BACKUP_EXPECT_DIR=\"/path/to/your/backups\"` and optionally `BACKUP_MAX_AGE_DAYS=7` in `config/local.conf`.",
+        "Run `knownstate security --full` to check the newest backup archive."
       ]
     },
     "KNOWNSTATE_SECURITY_BACKUP_FRESH": {
@@ -1471,6 +1866,11 @@
       "diagnostics": [
         "knownstate security --full",
         "knownstate backup --help"
+      ],
+      "next_steps": [
+        "Check the newest archive in the folder set by `BACKUP_EXPECT_DIR` and confirm the path is still correct.",
+        "Create a fresh backup with `knownstate backup create <backup-dir> home --yes` (or `project` instead of `home`), or use your normal backup tool.",
+        "If the age limit is too strict for your schedule, raise `BACKUP_MAX_AGE_DAYS` in `config/local.conf`."
       ]
     },
     "KNOWNSTATE_SECURITY_BACKUP_MISSING": {
@@ -1482,6 +1882,11 @@
       "diagnostics": [
         "knownstate security --full",
         "knownstate backup --help"
+      ],
+      "next_steps": [
+        "Check that `BACKUP_EXPECT_DIR` in `config/local.conf` points to the right folder and that it is readable.",
+        "Create an archive in that folder with `knownstate backup create <backup-dir> home --yes` (or `project`), or use your normal backup tool.",
+        "Run `knownstate security --full` again to confirm the new archive is detected."
       ]
     },
     "KNOWNSTATE_OVERVIEW_MODULE_FAILED": {
@@ -1494,12 +1899,15 @@
         "knownstate doctor",
         "knownstate overview",
         "tail -n 50 \"${KNOWNSTATE_LOG_FILE:-${KNOWNSTATE_ROOT:-$HOME/Knownstate}/logs/knownstate.log}\""
+      ],
+      "next_steps": [
+        "Run `knownstate doctor` to confirm the installation and required tools are healthy.",
+        "Run the failing module by itself, or run `knownstate overview` again, to get the full error message.",
+        "Check the last log lines with `knownstate log | tail -n 50`, and report the error if it repeats."
       ]
     }
   }
 }
-
-
 ```
 
 ---

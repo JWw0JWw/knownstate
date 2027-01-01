@@ -217,8 +217,14 @@ knownstate resolve
 knownstate resolve KNOWNSTATE_SERVICE_FAILURE UNIT=foo.service SCOPE_FLAG=--user
 ```
 
-With a Finding ID, it shows the title, `In Plain English` summary, and safety
-level, then enforces the 4-tier boundary:
+With a Finding ID, it shows the title, `In Plain English` summary, safety
+level, and the catalog `next_steps` playbook as **How to Fix / Next Steps**
+(or **What You Can Do (Optional)** for helpful `INFO` findings), including for
+findings without an automated remediation. Levels 1–3 show `what_it_does` as
+**What it does** and `why_safe` as **Why it's safe** before the preview or
+prompt; Level 4 shows **What to do** and **Why to be careful** guidance. If an
+unfilled placeholder such as `{UNIT}` or `{MOUNT}` remains, a short tip shows
+how to pass `KEY=VALUE`. It then enforces the 4-tier boundary:
 
 - **Level 1 and Level 2:** run the catalog dry-run preview, ask
   `Run this Level <N> action now? [y/N]: `, run the catalog command only after
@@ -229,6 +235,11 @@ level, then enforces the 4-tier boundary:
   auto-executed.
 - **Level 4:** print `[Level 4 — Manual Intervention Only]` and the catalog
   guidance, then exit `0` without executing anything.
+
+Direct `knownstate maintenance <action>` commands show the same `What it does`
+and `Why it's safe` explanation before the dry-run preview and confirmation
+prompt. `render-json` schema `1.0` is unchanged; the playbook is shown in the
+human-readable `investigate`, `resolve`, and maintenance output.
 
 An unknown Finding ID exits `1`; invalid usage exits `2`.
 
@@ -358,10 +369,15 @@ Guided Remediation (Level 2, requires confirmation):
 
 Every investigation is read-only. The `In Plain English` line translates the
 technical finding into everyday terms before the diagnostic commands and
-remediation steps. The remediation block names its safety level, the exact
-action command, the dry-run preview, and the check that verifies the result
-afterwards. Level 2–3 actions always ask before running; Level 4 findings print
-guidance only.
+remediation steps. Catalog entries include a `next_steps` playbook shown as
+**How to Fix / Next Steps** (or **What You Can Do (Optional)** for helpful
+`INFO` findings). The remediation block names its safety level, explains
+`what_it_does` as **What it does** and `why_safe` as **Why it's safe** for
+Levels 1–3 (or **What to do** / **Why to be careful** for Level 4), then shows
+the exact action command, the dry-run preview, and the check that verifies the
+result afterwards. Level 2 actions ask before running; Level 3 prints manual
+commands; Level 4 findings print guidance only. If a placeholder such as `{UNIT}` or `{MOUNT}`
+remains unfilled, a short tip shows how to pass `KEY=VALUE`.
 
 ### `knownstate timer status` (Automated `systemd` User Schedules)
 

@@ -532,7 +532,7 @@ fi
 
 ## modules/investigate/investigate.sh
 
-- **Path:** `modules/investigate/investigate.sh` | **Language:** bash | **Lines:** 282
+- **Path:** `modules/investigate/investigate.sh` | **Language:** bash | **Lines:** 284
 - **Summary:** Targeted Problem Investigation Engine — Deep, read-only multi-stage diagnostics by topic or Finding ID
 
 ```bash
@@ -573,6 +573,8 @@ Usage:
 Context substitution:
     Diagnostic and remediation commands use {KEY} placeholders. Pass
     KEY=VALUE pairs to substitute them, or a bare value to set UNIT.
+    Catalog findings show next steps, remediation safety details, and a
+    tip when a placeholder still needs context.
 
 Topics:
     storage     Filesystem capacity, inode hotspots, mounts, and large directories
@@ -1103,7 +1105,7 @@ esac
 
 ## modules/resolve/resolve.sh
 
-- **Path:** `modules/resolve/resolve.sh` | **Language:** bash | **Lines:** 265
+- **Path:** `modules/resolve/resolve.sh` | **Language:** bash | **Lines:** 333
 - **Summary:** Interactive Guided Resolution — Lists active findings and enforces the 4-tier safety model during guided remediation. Never prompts for sudo.
 
 ```bash
@@ -1142,8 +1144,9 @@ Guided, tier-aware resolution for Knownstate findings:
     No arguments   Read the latest overview report and list active
                    NOTICE/WARN/CRITICAL findings with their safety tier
                    and exact resolve command.
-    FINDING_ID     Show the title, In Plain English summary, and safety
-                   level, then follow that level's rules.
+    FINDING_ID     Show the title, In Plain English summary, safety
+                   level, next steps, and safety details, then follow
+                   that level's rules.
 
 Safety levels:
     Level 1  Run the dry-run preview, ask [y/N], run, and verify.
@@ -1267,6 +1270,17 @@ resolve_list_overview() {
     return 0
 }
 
+resolve_maybe_print_context_tip() {
+    local text="$1"
+
+    if [[ -n "$text" ]] \
+        && printf '%s\n' "$text" |
+            sed -E 's/\$\{[^}]*\}//g' |
+            grep -Eq '\{[A-Z0-9_]+\}'; then
+        printf '\nTip: pass context like UNIT=apport.service or MOUNT=/home to fill in placeholders.\n'
+    fi
+}
+
 resolve_finding() {
     local finding_id="$1"
     shift
@@ -1290,12 +1304,45 @@ resolve_finding() {
     done <<< "$info_output"
 
     local level="${info[level]:-}"
+    local severity="${info[severity]:-INFO}"
+    local what_it_does="${info[what_it_does]:-}"
+    local why_safe="${info[why_safe]:-}"
+    local step_count="${info[next_step_count]:-0}"
+    local scan_text="" field_name
+    for field_name in title plain_english description guidance dry_run command verify what_it_does why_safe; do
+        scan_text+="${info[$field_name]:-}"$'\n'
+    done
+
+    if [[ ! "$step_count" =~ ^[0-9]+$ ]]; then
+        step_count=0
+    fi
+    local step_index step_key
+    for ((step_index=1; step_index<=step_count; step_index++)); do
+        step_key="next_step_${step_index}"
+        scan_text+="${info[$step_key]:-}"$'\n'
+    done
+
     printf 'KNOWNSTATE RESOLVE\n'
     printf '=================\n\n'
     printf 'Finding          : %s\n' "$finding_id"
     printf 'Title            : %s\n' "${info[title]:-}"
     printf 'In Plain English : %s\n' "${info[plain_english]:-}"
     printf 'Safety Level     : %s\n' "$(resolve_tier_label "$level")"
+
+    if (( step_count > 0 )); then
+        printf '\n'
+        if [[ "$severity" == "INFO" ]]; then
+            printf 'What You Can Do (Optional):\n'
+        else
+            printf 'How to Fix / Next Steps:\n'
+        fi
+        for ((step_index=1; step_index<=step_count; step_index++)); do
+            step_key="next_step_${step_index}"
+            if [[ -n "${info[$step_key]:-}" ]]; then
+                printf '  %d. %s\n' "$step_index" "${info[$step_key]}"
+            fi
+        done
+    fi
 
     if [[ -z "$level" ]]; then
         printf '\nNo automated remediation is defined for this finding.\n'
@@ -1304,30 +1351,53 @@ resolve_finding() {
             printf ' %s' "${context_args[@]}"
         fi
         printf '\n'
+        resolve_maybe_print_context_tip "$scan_text"
         return 0
     fi
 
     case "$level" in
         1|2)
+            if [[ -n "$what_it_does" ]]; then
+                printf '\nWhat it does : %s\n' "$what_it_does"
+            fi
+            if [[ -n "$why_safe" ]]; then
+                printf "Why it's safe: %s\n" "$why_safe"
+            fi
             resolve_run_preview "${info[dry_run]:-}"
-            resolve_confirm_and_run "$level" "${info[command]:-}" "${info[verify]:-}"
-            return $?
+            local confirm_status=0
+            resolve_confirm_and_run "$level" "${info[command]:-}" "${info[verify]:-}" || confirm_status=$?
+            resolve_maybe_print_context_tip "$scan_text"
+            return "$confirm_status"
             ;;
         3)
+            if [[ -n "$what_it_does" ]]; then
+                printf '\nWhat it does : %s\n' "$what_it_does"
+            fi
+            if [[ -n "$why_safe" ]]; then
+                printf "Why it's safe: %s\n" "$why_safe"
+            fi
             resolve_run_preview "${info[dry_run]:-}"
             printf '\n[Level 3 — Manual Confirmation Required]\n'
             printf 'This action is not run automatically. Review the preview and run the commands yourself:\n'
             printf '  Repair : %s\n' "${info[command]:-}"
             printf '  Verify : %s\n' "${info[verify]:-}"
+            resolve_maybe_print_context_tip "$scan_text"
             return 0
             ;;
         4)
             printf '\n[Level 4 — Manual Intervention Only]\n'
+            if [[ -n "$what_it_does" ]]; then
+                printf 'What to do   : %s\n' "$what_it_does"
+            fi
+            if [[ -n "$why_safe" ]]; then
+                printf 'Why to be careful: %s\n' "$why_safe"
+            fi
             printf 'Guidance : %s\n' "${info[guidance]:-}"
             if [[ -n "${info[verify]:-}" ]]; then
                 printf 'Verify   : %s\n' "${info[verify]}"
             fi
             printf 'No command is executed automatically for this finding.\n'
+            resolve_maybe_print_context_tip "$scan_text"
             return 0
             ;;
         *)

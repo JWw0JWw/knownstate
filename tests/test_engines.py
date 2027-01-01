@@ -87,10 +87,12 @@ class EngineTestCase(unittest.TestCase):
 
 
 class FindingsEngineTests(EngineTestCase):
-    def write_catalog(self, name, findings, allowed=("UNIT", "SCOPE_FLAG")):
+    def write_catalog(
+        self, name, findings, allowed=("UNIT", "SCOPE_FLAG"), schema="1.2"
+    ):
         path = self.tmp / name
         payload = {
-            "schema_version": "1.1",
+            "schema_version": schema,
             "placeholder_schema": {"allowed": list(allowed)},
             "findings": findings,
         }
@@ -109,9 +111,9 @@ class FindingsEngineTests(EngineTestCase):
         return entry
 
     def assert_catalog_error(
-        self, name, findings, message, allowed=("UNIT", "SCOPE_FLAG")
+        self, name, findings, message, allowed=("UNIT", "SCOPE_FLAG"), schema="1.2"
     ):
-        path = self.write_catalog(name, findings, allowed)
+        path = self.write_catalog(name, findings, allowed, schema)
         status, _stdout, stderr = capture(findings_engine.validate_catalog, path)
         self.assertEqual(status, 1)
         self.assertIn(message, stderr)
@@ -161,6 +163,12 @@ class FindingsEngineTests(EngineTestCase):
             "placeholder_schema.allowed",
             allowed=(),
         )
+        self.assert_catalog_error(
+            "old-version.json",
+            {"KNOWNSTATE_TEST_OK": self.minimal_finding()},
+            "schema_version",
+            schema="1.1",
+        )
 
         malformed = self.tmp / "malformed.json"
         malformed.write_text("{ not json", encoding="utf-8")
@@ -175,6 +183,313 @@ class FindingsEngineTests(EngineTestCase):
         )
         self.assertEqual(status, 1)
         self.assertIn("Catalog not found", stderr)
+
+    def playbook_finding(self, severity="WARN", **overrides):
+        entry = self.minimal_finding(
+            default_severity=severity,
+            next_steps=[
+                "Check the service with {UNIT}.",
+                "Read the log in ${HOME} before changing anything.",
+            ],
+            remediation={
+                "level": 2,
+                "description": "Test action",
+                "command": "echo {UNIT}",
+                "requires_confirm": True,
+                "dry_run": "echo {UNIT}",
+                "verify": "echo ok",
+                "what_it_does": "Runs a harmless test command.",
+                "why_safe": "The test command only prints text.",
+            },
+        )
+        entry.update(overrides)
+        return entry
+
+    def test_fix_playbook_catalog_validation(self):
+        valid = self.write_catalog(
+            "playbook-valid.json",
+            {"KNOWNSTATE_TEST_WARN": self.playbook_finding()},
+        )
+        status, _stdout, stderr = capture(
+            findings_engine.validate_catalog, valid
+        )
+        self.assertEqual(status, 0, stderr)
+
+        info_only = self.write_catalog(
+            "playbook-info.json",
+            {
+                "KNOWNSTATE_TEST_INFO": self.minimal_finding(
+                    default_severity="INFO"
+                )
+            },
+        )
+        status, _stdout, stderr = capture(
+            findings_engine.validate_catalog, info_only
+        )
+        self.assertEqual(status, 0, stderr)
+
+        missing_steps = self.playbook_finding()
+        missing_steps.pop("next_steps")
+        self.assert_catalog_error(
+            "playbook-missing-steps.json",
+            {"KNOWNSTATE_TEST_WARN": missing_steps},
+            "missing next_steps",
+        )
+        self.assert_catalog_error(
+            "playbook-empty-steps.json",
+            {"KNOWNSTATE_TEST_WARN": self.playbook_finding(next_steps=[])},
+            "non-empty list",
+        )
+        self.assert_catalog_error(
+            "playbook-short-steps.json",
+            {
+                "KNOWNSTATE_TEST_WARN": self.playbook_finding(
+                    next_steps=["Only one step."]
+                )
+            },
+            "2-4 steps",
+        )
+        self.assert_catalog_error(
+            "playbook-long-steps.json",
+            {
+                "KNOWNSTATE_TEST_WARN": self.playbook_finding(
+                    next_steps=["Step one.", "Step two.", "Step three.", "Step four.", "Step five."]
+                )
+            },
+            "2-4 steps",
+        )
+        self.assert_catalog_error(
+            "playbook-nonstring-step.json",
+            {
+                "KNOWNSTATE_TEST_WARN": self.playbook_finding(
+                    next_steps=["Step one.", 42]
+                )
+            },
+            "must be a non-empty string",
+        )
+        self.assert_catalog_error(
+            "playbook-blank-step.json",
+            {
+                "KNOWNSTATE_TEST_WARN": self.playbook_finding(
+                    next_steps=["Step one.", "   "]
+                )
+            },
+            "must be a non-empty string",
+        )
+        self.assert_catalog_error(
+            "playbook-multiline-step.json",
+            {
+                "KNOWNSTATE_TEST_WARN": self.playbook_finding(
+                    next_steps=["Step one.", "Line one\nLine two"]
+                )
+            },
+            "single-line",
+        )
+        self.assert_catalog_error(
+            "playbook-tab-step.json",
+            {
+                "KNOWNSTATE_TEST_WARN": self.playbook_finding(
+                    next_steps=["Step one.", "Col one\tCol two"]
+                )
+            },
+            "single-line",
+        )
+        self.assert_catalog_error(
+            "playbook-scalar-steps.json",
+            {"KNOWNSTATE_TEST_WARN": self.playbook_finding(next_steps=7)},
+            "next_steps must be a non-empty list",
+        )
+        scalar_remediation = self.playbook_finding()
+        scalar_remediation["remediation"] = "not an object"
+        self.assert_catalog_error(
+            "playbook-scalar-remediation.json",
+            {"KNOWNSTATE_TEST_WARN": scalar_remediation},
+            "remediation must be an object",
+        )
+        self.assert_catalog_error(
+            "playbook-scalar-finding.json",
+            {"KNOWNSTATE_TEST_WARN": "not an object"},
+            "must be a JSON object",
+        )
+        self.assert_catalog_error(
+            "playbook-unknown-placeholder.json",
+            {
+                "KNOWNSTATE_TEST_WARN": self.playbook_finding(
+                    next_steps=["Step one.", "Inspect {MOUNT}."]
+                )
+            },
+            "Undeclared placeholders",
+        )
+
+        for field_name in ("what_it_does", "why_safe"):
+            entry = self.playbook_finding()
+            del entry["remediation"][field_name]
+            self.assert_catalog_error(
+                f"playbook-missing-{field_name}.json",
+                {"KNOWNSTATE_TEST_WARN": entry},
+                f"remediation.{field_name} must be a non-empty string",
+            )
+
+        for field_name, value, message in (
+            ("what_it_does", "   ", "remediation.what_it_does"),
+            ("why_safe", 42, "remediation.why_safe"),
+            ("why_safe", "Line one\nLine two", "remediation.why_safe"),
+            ("what_it_does", "Touches {UNIT}", "must not use {KEY} placeholders"),
+        ):
+            entry = self.playbook_finding()
+            entry["remediation"][field_name] = value
+            self.assert_catalog_error(
+                f"playbook-bad-{field_name}.json",
+                {"KNOWNSTATE_TEST_WARN": entry},
+                message,
+            )
+
+        catalog = json.loads(CATALOG.read_text(encoding="utf-8"))["findings"]
+        backup_steps = " ".join(
+            step
+            for finding_id in (
+                "KNOWNSTATE_SECURITY_BACKUP_STALE",
+                "KNOWNSTATE_SECURITY_BACKUP_MISSING",
+            )
+            for step in catalog[finding_id]["next_steps"]
+        )
+        self.assertIn("knownstate backup create <backup-dir> home --yes", backup_steps)
+        self.assertNotIn("<label>", backup_steps)
+        log_steps = " ".join(
+            catalog["KNOWNSTATE_OVERVIEW_MODULE_FAILED"]["next_steps"]
+        )
+        self.assertIn("knownstate log", log_steps)
+        self.assertNotIn("$KNOWNSTATE_LOG_FILE", log_steps)
+        for finding_id, entry in catalog.items():
+            remediation = entry.get("remediation") or {}
+            if remediation.get("level") != 3:
+                continue
+            why_safe = remediation.get("why_safe", "").lower()
+            self.assertNotIn("asks before", why_safe, finding_id)
+            self.assertNotIn("confirm", why_safe, finding_id)
+
+    def test_fix_playbook_rendering_and_flat_metadata(self):
+        status, output, _stderr = capture(
+            findings_engine.resolve_info,
+            ["KNOWNSTATE_SERVICE_FAILURE", "UNIT=demo.service"],
+        )
+        self.assertEqual(status, 0)
+        fields = dict(
+            line.split("\t", 1)
+            for line in output.splitlines()
+            if "\t" in line
+        )
+        self.assertEqual(fields["severity"], "WARN")
+        self.assertEqual(fields["next_step_count"], "4")
+        self.assertIn("next_step_1", fields)
+        self.assertIn("demo.service", fields["next_step_1"])
+        self.assertNotIn("{UNIT}", fields["next_step_1"])
+        self.assertNotIn("\n", fields["what_it_does"])
+        self.assertNotIn("\n", fields["why_safe"])
+        self.assertTrue(fields["what_it_does"])
+        self.assertTrue(fields["why_safe"])
+
+        status, output, _stderr = capture(
+            findings_engine.resolve_info, ["KNOWNSTATE_CRASH_DUMPS_FOUND"]
+        )
+        self.assertEqual(status, 0)
+        no_fix = dict(
+            line.split("\t", 1)
+            for line in output.splitlines()
+            if "\t" in line
+        )
+        self.assertEqual(no_fix["level"], "")
+        self.assertGreater(int(no_fix["next_step_count"]), 0)
+        self.assertIn("next_step_1", no_fix)
+
+        status, output, _stderr = capture(
+            findings_engine.resolve_info,
+            ["KNOWNSTATE_DISK_MOUNT_WARN", "MOUNT=/home"],
+        )
+        self.assertEqual(status, 0)
+        mount_fields = dict(
+            line.split("\t", 1)
+            for line in output.splitlines()
+            if "\t" in line
+        )
+        self.assertIn("/home", mount_fields["title"])
+        self.assertNotIn("{MOUNT}", mount_fields["title"])
+        self.assertIn("/home", mount_fields["next_step_1"])
+        self.assertNotIn("{MOUNT}", mount_fields["next_step_1"])
+
+        status, output, _stderr = capture(
+            findings_engine.get_remediation, ["KNOWNSTATE_APT_CACHE_LARGE"]
+        )
+        self.assertEqual(status, 0)
+        remediation_fields = dict(
+            line.split("\t", 1)
+            for line in output.splitlines()
+            if "\t" in line
+        )
+        self.assertIn("what_it_does", remediation_fields)
+        self.assertIn("why_safe", remediation_fields)
+        self.assertIn("next_step_count", remediation_fields)
+        self.assertIn("next_step_1", remediation_fields)
+
+        status, output, _stderr = capture(
+            findings_engine.render_investigate, ["KNOWNSTATE_APT_CACHE_LARGE"]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("How to Fix / Next Steps:", output)
+        self.assertIn("What it does :", output)
+        self.assertIn("Why it's safe:", output)
+        self.assertNotIn("Tip: pass context", output)
+
+        status, output, _stderr = capture(
+            findings_engine.render_investigate, ["KNOWNSTATE_SERVICE_FAILURE"]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("Tip: pass context like UNIT=apport.service or MOUNT=/home", output)
+
+        status, output, _stderr = capture(
+            findings_engine.render_investigate,
+            ["KNOWNSTATE_DISK_MOUNT_WARN", "MOUNT=/home"],
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("Filesystem /home usage exceeds warning threshold", output)
+        self.assertIn("df -hT /home", output)
+        self.assertNotIn("{MOUNT}", output)
+        self.assertNotIn("Tip: pass context", output)
+
+        status, output, _stderr = capture(
+            findings_engine.render_investigate, ["KNOWNSTATE_DISK_MOUNT_WARN"]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("{MOUNT}", output)
+        self.assertIn("Tip: pass context", output)
+
+        status, output, _stderr = capture(
+            findings_engine.render_investigate, ["KNOWNSTATE_RO_MOUNT_DETECTED"]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("What to do   :", output)
+        self.assertIn("Why to be careful:", output)
+        self.assertNotIn("Command  :", output)
+
+        status, output, _stderr = capture(
+            findings_engine.render_investigate, ["KNOWNSTATE_FIRMWARE_BIOS"]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("What You Can Do (Optional):", output)
+
+        status, output, _stderr = capture(
+            findings_engine.render_investigate, ["KNOWNSTATE_FIRMWARE_UEFI"]
+        )
+        self.assertEqual(status, 0)
+        self.assertNotIn("How to Fix / Next Steps:", output)
+        self.assertNotIn("What You Can Do (Optional):", output)
+
+        status, output, _stderr = capture(
+            findings_engine.render_investigate, ["KNOWNSTATE_CRASH_DUMPS_FOUND"]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("How to Fix / Next Steps:", output)
+        self.assertNotIn("Guided Remediation", output)
 
     def test_severity_ranking(self):
         expected = {
@@ -226,6 +541,9 @@ class FindingsEngineTests(EngineTestCase):
         )
 
     def test_placeholder_substitution_unit_and_scope(self):
+        self.assertEqual(
+            findings_engine.extract_placeholders("echo ${HOME} {UNIT}"), ["UNIT"]
+        )
         system = findings_engine.substitute_placeholders(
             "systemctl {SCOPE_FLAG} status {UNIT} --no-pager -l",
             {"UNIT": "demo.service"},
@@ -402,6 +720,20 @@ class FindingsEngineTests(EngineTestCase):
         )
 
         self.assertEqual(document["schema_version"], "1.0")
+        self.assertEqual(
+            set(document),
+            {
+                "schema_version",
+                "tool",
+                "version",
+                "command",
+                "overall_status",
+                "counts",
+                "report_path",
+                "modules",
+                "findings",
+            },
+        )
         self.assertEqual(document["tool"], "knownstate")
         self.assertEqual(document["version"], findings_engine.TOOL_VERSION)
         self.assertEqual(document["command"], "knownstate health")
@@ -450,6 +782,24 @@ class FindingsEngineTests(EngineTestCase):
         )
 
         warn = document["findings"][0]
+        self.assertEqual(
+            set(warn),
+            {
+                "timestamp",
+                "module",
+                "severity",
+                "id",
+                "title",
+                "category",
+                "message",
+                "evidence",
+                "context",
+                "actionable",
+                "remediation_level",
+                "remediation_command",
+                "investigate_command",
+            },
+        )
         self.assertEqual(warn["severity"], "WARN")
         self.assertEqual(warn["module"], "health")
         self.assertEqual(warn["context"], {"UNIT": "demo.service"})
