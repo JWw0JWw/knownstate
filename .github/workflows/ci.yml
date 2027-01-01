@@ -19,8 +19,8 @@ jobs:
       - name: Validate diagnostic catalog
         run: python3 lib/findings_engine.py validate-catalog config/diagnostic_catalog.json
 
-      - name: Verify plain-text mirror and repository tree
-        run: bash scripts/sync_txt_mirror.sh --check
+      - name: Verify Markdown mirror and repository tree
+        run: bash scripts/sync_md_mirror.sh --check
 
       - name: Run fast Python engine unit tests
         run: python3 tests/test_engines.py

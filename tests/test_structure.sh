@@ -635,9 +635,18 @@ else
     fail "Hardware audit lacks the findings lifecycle"
 fi
 
-# Plain-text mirror and repository tree synchronization.
-check_file "$ROOT/scripts/sync_txt_mirror.sh"
-check_executable "$ROOT/scripts/sync_txt_mirror.sh"
+# Agent-readable Markdown mirror and repository tree synchronization.
+check_file "$ROOT/scripts/sync_md_mirror.sh"
+check_executable "$ROOT/scripts/sync_md_mirror.sh"
+check_file "$ROOT/Knownstate_md/01_project_docs.md"
+check_file "$ROOT/Knownstate_md/10_tests_and_ci.md"
+check_file "$ROOT/Knownstate_md/11_other_sources.md"
+
+if [[ ! -e "$ROOT/Knownstate_in_txt" && ! -e "$ROOT/scripts/sync_txt_mirror.sh" ]]; then
+    pass "Obsolete Knownstate_in_txt mirror and sync_txt_mirror.sh are removed"
+else
+    fail "Obsolete Knownstate_in_txt mirror or sync_txt_mirror.sh still exists"
+fi
 
 # A GitHub source tarball or zip extract has no .git directory, so there is no
 # tracked set to compare against; drift stays strictly enforced when Git
@@ -645,21 +654,40 @@ check_executable "$ROOT/scripts/sync_txt_mirror.sh"
 # answers `--is-inside-work-tree` but is not itself a work tree, so compare
 # against the top level.
 if is_work_tree; then
-    if bash "$ROOT/scripts/sync_txt_mirror.sh" --check >/dev/null 2>&1; then
-        pass "Plain-text mirror and repository tree are in sync"
+    if bash "$ROOT/scripts/sync_md_mirror.sh" --check >/dev/null 2>&1; then
+        pass "Markdown mirror and repository tree are in sync"
     else
-        fail "Plain-text mirror or repository tree is stale (run scripts/sync_txt_mirror.sh)"
+        fail "Markdown mirror or repository tree is stale (run scripts/sync_md_mirror.sh)"
     fi
 else
     pass "Skipped git mirror drift check (not a Git work tree)"
 fi
 
 if grep -qE '^[├└]── scripts/$' "$ROOT/docs/Knownstate_Tree.txt" \
-    && grep -q 'sync_txt_mirror.sh' "$ROOT/docs/Knownstate_Tree.txt" \
-    && grep -q 'Knownstate_Tree.txt' "$ROOT/docs/Knownstate_Tree.txt"; then
-    pass "Repository tree lists the mirror sync helper and the tree copies"
+    && grep -q 'sync_md_mirror.sh' "$ROOT/docs/Knownstate_Tree.txt" \
+    && grep -q 'Knownstate_Tree.txt' "$ROOT/docs/Knownstate_Tree.txt" \
+    && grep -q 'Knownstate_md/' "$ROOT/docs/Knownstate_Tree.txt" \
+    && grep -q '01_project_docs.md' "$ROOT/docs/Knownstate_Tree.txt" \
+    && grep -q '10_tests_and_ci.md' "$ROOT/docs/Knownstate_Tree.txt"; then
+    pass "Repository tree lists the mirror sync helper, tree, and Markdown bundles"
 else
-    fail "Repository tree omits the mirror sync helper or the tree copies"
+    fail "Repository tree omits the mirror sync helper, tree, or Markdown bundles"
+fi
+
+if grep -qF -- '- **Knownstate Version:** `0.9.0`' \
+        "$ROOT/Knownstate_md/01_project_docs.md" \
+    && grep -qF '## Table of Contents' "$ROOT/Knownstate_md/01_project_docs.md" \
+    && grep -qF -- '- **Included Files:** 6' \
+        "$ROOT/Knownstate_md/01_project_docs.md" \
+    && grep -qF -- '- **Summary:**' "$ROOT/Knownstate_md/01_project_docs.md" \
+    && grep -qF '````markdown' "$ROOT/Knownstate_md/01_project_docs.md" \
+    && grep -qF '```bash' "$ROOT/Knownstate_md/02_cli_and_core_lib.md" \
+    && grep -qF '```json' "$ROOT/Knownstate_md/03_config_and_catalog.md" \
+    && grep -qF '```ini' "$ROOT/Knownstate_md/03_config_and_catalog.md" \
+    && grep -qF '```python' "$ROOT/Knownstate_md/04_python_engines.md"; then
+    pass "Markdown bundles carry version headers, TOCs, summaries, and syntax-tagged fences"
+else
+    fail "Markdown bundle header, TOC, summary, or fence formatting is incomplete"
 fi
 
 # Both suites must tolerate a GitHub source tarball/zip extract while keeping
@@ -677,12 +705,13 @@ else
     fail "A suite still fails the mirror check outside a Git work tree"
 fi
 
-if grep -q 'is_git_work_tree' "$ROOT/scripts/sync_txt_mirror.sh" \
-    && grep -q 'list_repository_files' "$ROOT/scripts/sync_txt_mirror.sh" \
-    && grep -q 'is_mirror_source' "$ROOT/scripts/sync_txt_mirror.sh" \
-    && grep -q 'config/local\\.conf' "$ROOT/scripts/sync_txt_mirror.sh" \
+if grep -q 'is_git_work_tree' "$ROOT/scripts/sync_md_mirror.sh" \
+    && grep -q 'list_repository_files' "$ROOT/scripts/sync_md_mirror.sh" \
+    && grep -q 'is_mirror_source' "$ROOT/scripts/sync_md_mirror.sh" \
+    && grep -q 'config/local\\.conf' "$ROOT/scripts/sync_md_mirror.sh" \
+    && grep -q 'Knownstate_md' "$ROOT/scripts/sync_md_mirror.sh" \
     && grep -q "MIRROR_SUFFIXES=(sh bash py json conf md)" \
-        "$ROOT/scripts/sync_txt_mirror.sh"; then
+        "$ROOT/scripts/sync_md_mirror.sh"; then
     pass "Mirror sync falls back to a filtered filesystem scan without Git"
 else
     fail "Mirror sync cannot enumerate a non-Git source extract"
@@ -699,7 +728,7 @@ if [[ -f "$ROOT/.github/workflows/ci.yml" ]] \
     && grep -qF 'uses: actions/checkout@v5' "$ROOT/.github/workflows/ci.yml" \
     && grep -qF 'validate-catalog config/diagnostic_catalog.json' \
         "$ROOT/.github/workflows/ci.yml" \
-    && grep -qF 'bash scripts/sync_txt_mirror.sh --check' \
+    && grep -qF 'bash scripts/sync_md_mirror.sh --check' \
         "$ROOT/.github/workflows/ci.yml" \
     && grep -qF './knownstate selftest' "$ROOT/.github/workflows/ci.yml" \
     && grep -qF 'bash tests/test_structure.sh' \
@@ -727,25 +756,30 @@ archive_sandbox=$(mktemp -d "/tmp/knownstate_archive.XXXXXX")
 # the tree header does not depend on the checkout directory name.
 archive_repo="$archive_sandbox/Knownstate-0.9.0"
 mkdir -p "$archive_repo"
+# A runtime-only value proves config/local.conf is excluded without matching
+# the test source text that is itself embedded in the mirror bundles.
+host_override_marker="knownstate_local_override_$$"
 # Only .git and live runtime state are stripped: the host override must be
-# filtered by the helper itself, otherwise the local.txt assertion proves
+# filtered by the helper itself, otherwise the host marker assertion proves
 # nothing.
 if tar -C "$ROOT" --exclude=.git \
     --exclude=reports --exclude=snapshots --exclude=logs --exclude=backups \
     --exclude=__pycache__ \
     -cf - . 2>/dev/null | tar -C "$archive_repo" -xf - 2>/dev/null \
-    && printf 'BACKUP_MOUNT_DIR="/run/media/host-only"\n' \
+    && printf 'BACKUP_MOUNT_DIR="/run/media/%s"\n' "$host_override_marker" \
         > "$archive_repo/config/local.conf" \
-    && bash "$archive_repo/scripts/sync_txt_mirror.sh" >/dev/null 2>&1 \
-    && bash "$archive_repo/scripts/sync_txt_mirror.sh" --check >/dev/null 2>&1 \
-    && cmp -s "$archive_repo/Knownstate_in_txt/selftest.txt" \
-        "$ROOT/Knownstate_in_txt/selftest.txt" \
+    && bash "$archive_repo/scripts/sync_md_mirror.sh" >/dev/null 2>&1 \
+    && bash "$archive_repo/scripts/sync_md_mirror.sh" --check >/dev/null 2>&1 \
+    && cmp -s "$archive_repo/Knownstate_md/10_tests_and_ci.md" \
+        "$ROOT/Knownstate_md/10_tests_and_ci.md" \
+    && cmp -s "$archive_repo/Knownstate_md/01_project_docs.md" \
+        "$ROOT/Knownstate_md/01_project_docs.md" \
     && cmp -s "$archive_repo/docs/Knownstate_Tree.txt" \
         "$ROOT/docs/Knownstate_Tree.txt" \
-    && [[ ! -e "$archive_repo/Knownstate_in_txt/local.txt" ]]; then
-    pass "Non-Git extract syncs to an identical mirror and tree"
+    && ! grep -Rq "$host_override_marker" "$archive_repo/Knownstate_md"; then
+    pass "Non-Git extract syncs identical Markdown bundles and tree"
 else
-    fail "Non-Git extract mirror/tree sync diverged from the checkout"
+    fail "Non-Git extract Markdown bundle/tree sync diverged from the checkout"
 fi
 rm -rf -- "$archive_sandbox"
 
@@ -761,25 +795,26 @@ if tar -C "$ROOT" --exclude=.git \
     --exclude=__pycache__ \
     -cf - . 2>/dev/null \
     | tar -C "$nested_root" -xf - 2>/dev/null \
-    && bash "$nested_root/scripts/sync_txt_mirror.sh" >/dev/null 2>&1; then
-    nested_mirrors=$(find "$nested_root/Knownstate_in_txt" \
-        -maxdepth 1 -name '*.txt' | wc -l)
-    if (( nested_mirrors > 30 )) \
-        && [[ -f "$nested_root/Knownstate_in_txt/selftest.txt" ]]; then
-        pass "Extract nested in another repository keeps its mirrors"
+    && bash "$nested_root/scripts/sync_md_mirror.sh" >/dev/null 2>&1; then
+    nested_mirrors=$(find "$nested_root/Knownstate_md" \
+        -maxdepth 1 -name '*.md' | wc -l)
+    if (( nested_mirrors >= 11 )) \
+        && [[ -f "$nested_root/Knownstate_md/10_tests_and_ci.md" ]] \
+        && [[ -f "$nested_root/Knownstate_md/11_other_sources.md" ]]; then
+        pass "Extract nested in another repository keeps its Markdown bundles"
     else
-        fail "Nested extract pruned its mirrors (${nested_mirrors} left)"
+        fail "Nested extract pruned its Markdown bundles (${nested_mirrors} left)"
     fi
 else
     fail "Nested extract sync failed"
 fi
 rm -rf -- "$nested_sandbox"
 
-if cmp -s "$ROOT/docs/Knownstate_Tree.txt" \
-    "$ROOT/Knownstate_in_txt/Knownstate_Tree.txt"; then
-    pass "Committed tree copies are identical"
+if grep -qF '## modules/doctor/doctor.sh' \
+    "$ROOT/Knownstate_md/11_other_sources.md"; then
+    pass "Files outside buckets 01–10 are collected in 11_other_sources.md"
 else
-    fail "Committed tree copies differ"
+    fail "Other-source bundle does not contain the doctor module"
 fi
 
 # CLI argument contract: unexpected arguments are usage errors (exit 2).
@@ -825,7 +860,7 @@ for script in "$ROOT/modules/investigate/investigate.sh" \
               "$ROOT/modules/backup/backup.sh" \
               "$ROOT/modules/maintenance/maintenance_actions.sh" \
               "$ROOT/modules/backup/auto_backup.sh" \
-              "$ROOT/scripts/sync_txt_mirror.sh" \
+              "$ROOT/scripts/sync_md_mirror.sh" \
               "$ROOT/tests/test_structure.sh" \
               "$ROOT/knownstate"; do
     if grep -q '^set -o pipefail$' "$script"; then

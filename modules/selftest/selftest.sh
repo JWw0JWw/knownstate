@@ -70,7 +70,7 @@ test_core_files() {
         "$KNOWNSTATE_ROOT/config/diagnostic_catalog.json"
         "$KNOWNSTATE_ROOT/CHANGELOG.md"
         "$KNOWNSTATE_ROOT/modules/whats_new/whats_new.sh"
-        "$KNOWNSTATE_ROOT/scripts/sync_txt_mirror.sh"
+        "$KNOWNSTATE_ROOT/scripts/sync_md_mirror.sh"
     )
 
     local f
@@ -530,7 +530,7 @@ test_module_wiring() {
 
     local module script
     for module in diagnostics health boot network security packages maintenance hardware \
-        overview investigate maintenance_actions backup auto_backup sync_txt_mirror \
+        overview investigate maintenance_actions backup auto_backup sync_md_mirror \
         entrypoint selftest; do
         case "$module" in
             diagnostics) script="$KNOWNSTATE_ROOT/modules/diagnostics/diagnostics.sh" ;;
@@ -545,7 +545,7 @@ test_module_wiring() {
             maintenance_actions) script="$KNOWNSTATE_ROOT/modules/maintenance/maintenance_actions.sh" ;;
             backup) script="$KNOWNSTATE_ROOT/modules/backup/backup.sh" ;;
             auto_backup) script="$KNOWNSTATE_ROOT/modules/backup/auto_backup.sh" ;;
-            sync_txt_mirror) script="$KNOWNSTATE_ROOT/scripts/sync_txt_mirror.sh" ;;
+            sync_md_mirror) script="$KNOWNSTATE_ROOT/scripts/sync_md_mirror.sh" ;;
             entrypoint) script="$KNOWNSTATE_ROOT/knownstate" ;;
             overview) script="$KNOWNSTATE_ROOT/modules/overview/overview.sh" ;;
             selftest) script="$KNOWNSTATE_ROOT/modules/selftest/selftest.sh" ;;
@@ -981,13 +981,13 @@ PY
 }
 
 # ------------------------------------------------------------
-# 14. Plain-text mirror & repository tree sync
+# 14. Agent-readable Markdown mirror & repository tree sync
 # ------------------------------------------------------------
 
-test_txt_mirror_sync() {
-    section "14. Plain-Text Mirror & Tree Sync"
+test_md_mirror_sync() {
+    section "14. Agent-Readable Markdown Mirror & Tree Sync"
 
-    local sync_script="$KNOWNSTATE_ROOT/scripts/sync_txt_mirror.sh"
+    local sync_script="$KNOWNSTATE_ROOT/scripts/sync_md_mirror.sh"
 
     if [[ -x "$sync_script" ]]; then
         record_pass "Mirror sync helper is executable"
@@ -1001,14 +1001,21 @@ test_txt_mirror_sync() {
         record_pass "Mirror sync helper rejects unknown options"
     fi
 
+    if [[ -f "$KNOWNSTATE_ROOT/Knownstate_md/01_project_docs.md" \
+        && -f "$KNOWNSTATE_ROOT/Knownstate_md/10_tests_and_ci.md" ]]; then
+        record_pass "Agent-readable Markdown bundles exist in Knownstate_md/"
+    else
+        record_fail "Agent-readable Markdown bundles are missing from Knownstate_md/"
+    fi
+
     # A GitHub source tarball or zip extract has no .git directory, so there
     # is no tracked set to compare against; drift stays strictly enforced
     # whenever the repository metadata is present.
     if is_work_tree; then
         if bash "$sync_script" --check >/dev/null 2>&1; then
-            record_pass "Plain-text mirror and repository tree are in sync"
+            record_pass "Markdown mirror and repository tree are in sync"
         else
-            record_fail "Plain-text mirror or repository tree is stale (run scripts/sync_txt_mirror.sh)"
+            record_fail "Markdown mirror or repository tree is stale (run scripts/sync_md_mirror.sh)"
         fi
     else
         record_pass "Skipped git mirror drift check (not a Git work tree)"
@@ -2564,6 +2571,7 @@ PY
     # Name the extract the way GitHub actually names its release tarballs, to
     # prove the tree header does not depend on the checkout directory name.
     local archive="$sandbox/Knownstate-0.9.0"
+    local host_marker="knownstate_local_override_$$"
     mkdir -p "$archive"
     # Only .git and live runtime state are stripped: the host override must be
     # filtered by the helper itself, otherwise this assertion proves nothing.
@@ -2572,19 +2580,19 @@ PY
         --exclude=__pycache__ \
         -cf - . 2>/dev/null | tar -C "$archive" -xf - 2>/dev/null \
         && [[ ! -d "$archive/.git" ]]; then
-        printf 'BACKUP_MOUNT_DIR="/run/media/host-only"\n' > "$archive/config/local.conf"
+        printf 'BACKUP_MOUNT_DIR="/run/media/%s"\n' "$host_marker" > "$archive/config/local.conf"
         status=0
-        bash "$archive/scripts/sync_txt_mirror.sh" >/dev/null 2>&1 || status=$?
-        bash "$archive/scripts/sync_txt_mirror.sh" --check >/dev/null 2>&1 || status=$?
+        bash "$archive/scripts/sync_md_mirror.sh" >/dev/null 2>&1 || status=$?
+        bash "$archive/scripts/sync_md_mirror.sh" --check >/dev/null 2>&1 || status=$?
         if (( status == 0 )) \
             && cmp -s "$archive/docs/Knownstate_Tree.txt" \
                 "$KNOWNSTATE_ROOT/docs/Knownstate_Tree.txt" \
-            && cmp -s "$archive/Knownstate_in_txt/selftest.txt" \
-                "$KNOWNSTATE_ROOT/Knownstate_in_txt/selftest.txt" \
-            && [[ ! -e "$archive/Knownstate_in_txt/local.txt" ]]; then
-            record_pass "non-Git source extract syncs an identical mirror and tree"
+            && cmp -s "$archive/Knownstate_md/10_tests_and_ci.md" \
+                "$KNOWNSTATE_ROOT/Knownstate_md/10_tests_and_ci.md" \
+            && ! grep -Rq "$host_marker" "$archive/Knownstate_md"; then
+            record_pass "non-Git source extract syncs identical Markdown bundles and tree"
         else
-            record_fail "non-Git source extract produced a divergent mirror or tree"
+            record_fail "non-Git source extract produced divergent Markdown bundles or tree"
         fi
     else
         record_fail "unable to build a non-Git source extract fixture"
@@ -4668,7 +4676,7 @@ test_phase8_backup_test_restore
 test_phase8_duplicate_tiers
 test_security_world_writable
 test_noise_filters
-test_txt_mirror_sync
+test_md_mirror_sync
 test_cli_argument_contract
 test_report_terminal_digest
 test_phase9_hardware_thermal

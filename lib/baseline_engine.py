@@ -153,7 +153,7 @@ def collect_metrics() -> Dict[str, Any]:
         "deb_count": deb_count,
         "failed_units": failed_units,
     }
-    
+
 def load_history(path: Optional[Path] = None) -> List[Dict[str, Any]]:
     if path is None:
         path = snapshot_file()
